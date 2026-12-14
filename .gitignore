@@ -1,0 +1,4 @@
+node_modules/
+.agent-beat/
+*.log
+.DS_Store

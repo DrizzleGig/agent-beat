@@ -1,0 +1,32 @@
+[
+  {
+    "id": "a",
+    "label": "现在升级",
+    "action": "改 package.json + 连接串 + 迁移脚本",
+    "costs": ["半天", "需要回归测试"],
+    "outcomes": ["支持新特性", "减少后续迁移成本"],
+    "informationGain": ["确认 v5 兼容性"],
+    "risks": ["连接池行为变化"],
+    "changes": [
+      {
+        "entity": "repo.dependency",
+        "key": "db-driver",
+        "from": "v4",
+        "to": "v5",
+        "evidenceId": "e-1"
+      }
+    ]
+  },
+  {
+    "id": "b",
+    "label": "暂缓",
+    "action": "保持 v4，记录迁移 TODO",
+    "costs": ["后续迁移成本"],
+    "outcomes": ["当前稳定"],
+    "informationGain": ["先观察 v5 社区反馈"],
+    "risks": ["版本落后"],
+    "changes": [],
+    "statusQuo": true,
+    "noChangeReason": "保持 v4，不改任何事实，只记录后续迁移 TODO"
+  }
+]

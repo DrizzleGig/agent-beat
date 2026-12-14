@@ -1,0 +1,39 @@
+{
+  "name": "agent-beat",
+  "version": "0.1.0-alpha.0",
+  "description": "Human decision checkpoints for AI agents: a local decision ledger, gate, and safe rollback.",
+  "type": "module",
+  "bin": {
+    "agent-beat": "./bin/agent-beat.js"
+  },
+  "exports": {
+    ".": "./src/core/index.js",
+    "./cli": "./src/cli/main.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/core/schema.js && node --check src/core/ledger.js && node --check src/core/lock.js && node --check src/core/policy.js && node --check src/core/decisions.js && node --check src/cli/main.js && node --check bin/agent-beat.js",
+    "demo": "node bin/agent-beat.js --help"
+  },
+  "keywords": [
+    "agent",
+    "decision",
+    "checkpoint",
+    "ledger",
+    "human-in-the-loop",
+    "mcp",
+    "skill"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
+}
