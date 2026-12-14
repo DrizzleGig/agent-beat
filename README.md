@@ -13,7 +13,7 @@
 - **Facts** — durable state written only from a committed decision.
 - **Obligations** — follow-ups/promises created by the decision.
 - **Audit** — append-only record of who planned/asked/decided/committed.
-- **Gate** — downstream work is blocked while a decision is pending.
+- **Gate** — downstream work is blocked while a `gate`-level decision is pending; `ask`-level decisions are advisory.
 - **Rollback** — planned for Phase 1: artifact + ledger transaction, snapshots, quarantine.
 
 It is deliberately **not** a task manager, a sandbox, or an autonomous planner.
@@ -54,7 +54,7 @@ A sample `options.json` is at [examples/options.json](examples/options.json). Wh
 | `doctor [--json]` | Validate ledger hash/schema/lock/backup |
 | `help` | Usage |
 
-Exit codes: `0` ok, `2` gate denied, `3` conflict/invalid state, `4` not implemented/unsupported.
+Exit codes: `0` ok, `2` gate denied, `3` conflict/invalid state, `4` not implemented/unsupported, `5` usage.
 
 ## Data layout
 
