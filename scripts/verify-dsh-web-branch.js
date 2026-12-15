@@ -1,0 +1,547 @@
+// Optional real DSH Web UI branch trial. It creates a temporary isolated DSH
+// home + web profile, installs this agent-beat checkout as a bundle, initializes
+// a committed project decision, starts a local mock Messages API, drives the
+// real Web UI to perform one guarded write (creating a DSH anchor), then types
+// `/agent-beat branch <id> confirm` into the real composer. The command runs
+// the core file revert and calls ctx.sessionController.fork. The click/typing
+// is automated (not a human); this verifies host/UI plumbing, not human intent.
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { initLedger, planDecision, readLedger } from '../src/core/index.js';
+import { reviewDecision } from '../src/core/requests.js';
+import { readDshAnchors } from '../src/hosts/dsh/anchors.js';
+import { readDshBranches } from '../src/hosts/dsh/branches.js';
+
+const REPO = fileURLToPath(new URL('..', import.meta.url));
+const PROMPT = 'agent-beat web branch probe: write report.txt through the write tool.';
+const WORKSPACE_TITLE = 'agent-beat-web-branch-test';
+const delay = ms => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
+
+function chromePath() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  return candidates.find(candidate => existsSync(candidate)) ?? null;
+}
+
+function redact(text) {
+  return String(text ?? '')
+    .replace(/token=[^&\s"']+/gi, 'token=<redacted>')
+    .replace(/https?:\/\/127\.0\.0\.1:\d+\/\S*/g, '<loopback-url>');
+}
+
+async function hasChildFile(root, name) {
+  const queue = [root];
+  while (queue.length) {
+    const current = queue.pop();
+    let entries;
+    try { entries = await readdir(current, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (entry.name.includes(name)) return true;
+      if (entry.isDirectory()) queue.push(join(current, entry.name));
+    }
+  }
+  return false;
+}
+
+const sse = (res, events) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive',
+  });
+  for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  res.end();
+};
+const messageStart = id => ['message_start', {
+  type: 'message_start',
+  message: {
+    id, type: 'message', role: 'assistant', model: 'deepseek-flash', content: [],
+    stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 },
+  },
+}];
+const messageStop = ['message_stop', { type: 'message_stop' }];
+const messageDelta = stopReason => ['message_delta', {
+  type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 12 },
+}];
+const toolEvents = [
+  messageStart('msg_web_branch_1'),
+  ['content_block_start', {
+    type: 'content_block_start', index: 0,
+    content_block: { type: 'tool_use', id: 'toolu_web_branch_write', name: 'write', input: {} },
+  }],
+  ['content_block_delta', {
+    type: 'content_block_delta', index: 0,
+    delta: { type: 'input_json_delta', partial_json: JSON.stringify({
+      file_path: 'report.txt', content: 'v2\n',
+    }) },
+  }],
+  ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  messageDelta('tool_use'), messageStop,
+];
+const finalEvents = [
+  messageStart('msg_web_branch_2'),
+  ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'DONE' } }],
+  ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  messageDelta('end_turn'), messageStop,
+];
+
+const checks = {
+  prerequisites: false,
+  profileCreated: false,
+  bundleInstalled: false,
+  workspaceConfigured: false,
+  webUiRendered: false,
+  modelReady: false,
+  writeToolExposed: false,
+  fileWritten: false,
+  sessionAnchorRecorded: false,
+  commandPreviewOrConfirmTyped: false,
+  commandSubmitted: false,
+  decisionReverted: false,
+  fileRestored: false,
+  forkTransactionRecorded: false,
+  branchJournalForked: false,
+  childSessionPersisted: false,
+  childInWorkspace: false,
+  handlerCompleted: true,
+};
+let testHome;
+let workspace;
+let mockServer;
+let web;
+let chrome;
+let socket;
+let chromeProfile;
+let stderrTail = '';
+let pageText = '';
+let pageDebug = null;
+let handlerError = null;
+let messageRequests = [];
+let decisionId;
+
+try {
+  const installDir = process.env.DSH_INSTALL_DIR;
+  const nodeExe = process.env.DSH_NODE_EXECUTABLE;
+  if (!installDir || !nodeExe) {
+    process.stderr.write('Set DSH_INSTALL_DIR and DSH_NODE_EXECUTABLE for this optional DSH web branch probe.\n');
+    process.exitCode = 2;
+    throw new Error('missing DSH environment');
+  }
+  const browser = chromePath();
+  if (!browser) {
+    process.stderr.write('Chrome or Edge was not found; set CHROME_PATH to run this check.\n');
+    process.exitCode = 2;
+    throw new Error('browser unavailable');
+  }
+  checks.prerequisites = true;
+  const profile = process.env.DSH_TEST_WEB_BRANCH_PROFILE ?? 'agentbeat-web-branch';
+  const bin = join(installDir, 'lib', 'bin.js');
+  testHome = await mkdtemp(join(tmpdir(), 'agent-beat-dsh-web-branch-'));
+  workspace = join(testHome, 'workspace');
+  await mkdir(workspace, { recursive: true });
+
+  await initLedger({ root: workspace });
+  await writeFile(join(workspace, 'contract.md'), '客户端需要 v2');
+  await writeFile(join(workspace, 'report.txt'), 'v1\n');
+  const planned = await planDecision(workspace, {
+    title: 'Web 分支验证', question: '把报告升级到 v2？', kind: 'api', paths: ['report.txt'],
+    evidence: [{ id: 'contract', kind: 'file', path: 'contract.md' }],
+    options: [
+      {
+        id: 'a', label: '升级到 v2', action: '写入报告', recommended: true, recommendationReason: '客户端需要 v2',
+        changes: [{ entity: 'report', key: 'version', from: 1, to: 2, evidenceId: 'contract' }],
+      },
+      { id: 'b', label: '保留 v1', action: '暂存', statusQuo: true, noChangeReason: '兼容旧客户端' },
+    ],
+  });
+  decisionId = planned.decision.id;
+  await reviewDecision(workspace, { id: decisionId }, {
+    present() {}, choose: () => ({ type: 'option', optionId: 'a' }),
+  });
+
+  const childEnv = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: '1',
+    DSH_HOME: testHome,
+  };
+  delete childEnv.DSH_PROFILE;
+  delete childEnv.DSH_PROFILE_DIR;
+  delete childEnv.DSH_SESSION_ID;
+  const created = spawnSync(nodeExe, [
+    bin, '--profile', profile, '--from-default-profile', 'web', '--dump-config',
+  ], { env: childEnv, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
+  if (created.status !== 0) throw new Error(`failed to create web test profile: ${redact(created.stderr).slice(-400)}`);
+  const installed = spawnSync(nodeExe, [
+    bin, 'plugin', '--profile', profile, 'add', REPO,
+  ], { cwd: REPO, env: childEnv, encoding: 'utf8', timeout: 120000 });
+  if (installed.status !== 0) {
+    throw new Error(`failed to install agent-beat bundle: ${redact(installed.stderr || installed.stdout).slice(-500)}`);
+  }
+  checks.profileCreated = true;
+  checks.bundleInstalled = true;
+
+  const profileDir = join(testHome, 'profiles', profile);
+  const workspaceId = randomUUID();
+  const now = new Date().toISOString();
+  await mkdir(join(testHome, 'storages'), { recursive: true });
+  await writeFile(join(testHome, 'storages', 'workspace.json'), JSON.stringify({
+    unit: { name: 'workspace', version: 2 },
+    global: {
+      initialized: true, workspaceIds: [workspaceId], archivedSessionIds: [],
+      pinnedSessionIds: [], defaultWorkspaceId: workspaceId,
+    },
+    tables: {
+      workspaces: {
+        [workspaceId]: {
+          path: workspace, title: WORKSPACE_TITLE, sessionIds: [], createdAt: now, updatedAt: now,
+        },
+      },
+    },
+  }, null, 2) + '\n');
+  await writeFile(join(profileDir, 'cordis.patch.yml'), [
+    '# Isolated DSH web branch probe profile.',
+    '- id: ui-settings-general',
+    '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
+    '  config:',
+    '    welcomeNoticeVersion: 2026-09-28.1',
+    '- id: session-title-llm',
+    '  disabled: true',
+    '',
+  ].join('\n'));
+  checks.workspaceConfigured = resolve(workspace).startsWith(resolve(testHome));
+
+  const mockMessages = async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch {}
+      if (req.method === 'GET' && (req.url === '/v1/models' || req.url === '/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'deepseek-flash', object: 'model' }] }));
+        return;
+      }
+      if (req.method !== 'POST' || req.url !== '/v1/messages') {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('not found');
+        return;
+      }
+      const names = Array.isArray(body?.tools) ? body.tools.map(tool => tool?.name) : [];
+      const text = JSON.stringify(body?.messages ?? []);
+      const hasToolResult = (body?.messages ?? []).some(message =>
+        Array.isArray(message.content) && message.content.some(block => block?.type === 'tool_result'));
+      if (text.includes('agent-beat web branch probe')) {
+        messageRequests.push({ toolCount: names.length, hasWriteTool: names.includes('write'), hasToolResult });
+      }
+      if (names.includes('write') && !hasToolResult && text.includes('agent-beat web branch probe')) {
+        sse(res, toolEvents);
+      } else {
+        sse(res, finalEvents);
+      }
+    } catch (error) {
+      handlerError = error;
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end(String(error?.stack ?? error));
+    }
+  };
+  mockServer = createServer(mockMessages);
+  await new Promise((resolveListen, rejectListen) => {
+    mockServer.once('error', rejectListen);
+    mockServer.listen(0, '127.0.0.1', resolveListen);
+  });
+  const mockPort = mockServer.address().port;
+
+  const webOut = [];
+  const webErr = [];
+  let webServerStopped = false;
+  const webUrl = await new Promise((resolveUrl, rejectUrl) => {
+    let settled = false;
+    const finish = (value, error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) rejectUrl(error);
+      else resolveUrl(value);
+    };
+    const timer = setTimeout(() => finish(null, new Error('DSH web server did not print a URL')), 45000);
+    web = spawn(nodeExe, [
+      bin, '--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', '0',
+    ], {
+      cwd: workspace,
+      env: {
+        ...childEnv,
+        DEEPSEEK_API_KEY: 'agent-beat-test-key',
+        DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    web.stdout.setEncoding('utf8').on('data', chunk => {
+      webOut.push(chunk);
+      const match = webOut.join('').match(/dsh web:\s*(http:\/\/127\.0\.0\.1:\d+\/\S+)/);
+      if (match) finish(match[1]);
+    });
+    web.stderr.setEncoding('utf8').on('data', chunk => { webErr.push(chunk); });
+    web.on('error', error => finish(null, error));
+    web.on('exit', code => {
+      webServerStopped = true;
+      stderrTail = webErr.join('');
+      finish(null, new Error(`DSH web server exited ${code}: ${redact(stderrTail).slice(-400)}`));
+    });
+  });
+  void webServerStopped;
+
+  chromeProfile = await mkdtemp(join(tmpdir(), 'agent-beat-dsh-web-branch-chrome-'));
+  chrome = spawn(browser, [
+    '--headless=new', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=0',
+    '--remote-allow-origins=*', `--user-data-dir=${chromeProfile}`, webUrl,
+  ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  let chromeLog = '';
+  const devtools = await new Promise((resolveDevtools, rejectDevtools) => {
+    const timer = setTimeout(() => rejectDevtools(new Error('Chrome DevTools timeout')), 20000);
+    chrome.stderr.on('data', chunk => {
+      chromeLog += chunk.toString();
+      const match = chromeLog.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolveDevtools(match[1]);
+      }
+    });
+    chrome.on('exit', code => {
+      clearTimeout(timer);
+      rejectDevtools(new Error(`Chrome exited ${code}: ${chromeLog.slice(-400)}`));
+    });
+  });
+  const devtoolsPort = new URL(devtools).port;
+  let target;
+  for (let attempt = 0; attempt < 80 && !target; attempt += 1) {
+    const targets = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`)).json();
+    target = targets.find(item => item.type === 'page' && item.url.startsWith(new URL(webUrl).origin));
+    if (!target) await delay(100);
+  }
+  if (!target) throw new Error('DSH web page target not found');
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolveSocket, rejectSocket) => {
+    socket.onopen = resolveSocket;
+    socket.onerror = () => rejectSocket(new Error('DevTools socket failed'));
+  });
+  let nextId = 1;
+  const pending = new Map();
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (!message.id || !pending.has(message.id)) return;
+    const request = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) request.reject(new Error(JSON.stringify(message.error)));
+    else request.resolve(message.result);
+  };
+  const send = (method, params = {}) => new Promise((resolveSend, rejectSend) => {
+    const id = nextId++;
+    pending.set(id, { resolve: resolveSend, reject: rejectSend });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const outcome = await send('Runtime.evaluate', {
+      expression, awaitPromise: true, returnByValue: true, userGesture: true,
+    });
+    if (outcome.exceptionDetails) throw new Error('page evaluation failed');
+    return outcome.result?.value;
+  };
+  const readText = async () => (await evaluate('document.body?.innerText ?? ""')) ?? '';
+  const pressEnter = async () => {
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+  };
+  const clearComposer = async () => {
+    await evaluate(`(() => {
+      const editable = document.querySelector('[contenteditable="true"]');
+      if (!editable) return false;
+      editable.focus();
+      document.execCommand('selectAll');
+      document.execCommand('delete');
+      return true;
+    })()`);
+    await delay(100);
+  };
+  await send('Runtime.enable');
+  await send('Page.enable');
+
+  let initialText = '';
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const state = await evaluate(`JSON.stringify({
+      text: document.body?.innerText ?? null,
+      editable: Boolean(document.querySelector('[contenteditable="true"]')),
+      continueButton: [...document.querySelectorAll('button')].some(button => button.innerText.trim() === '继续'),
+    })`);
+    const parsed = state ? JSON.parse(state) : null;
+    if (!parsed) { await delay(150); continue; }
+    initialText = parsed.text ?? '';
+    if (parsed.continueButton) {
+      await evaluate(`(() => {
+        const button = [...document.querySelectorAll('button')].find(item => item.innerText.trim() === '继续');
+        if (button) button.click();
+        return true;
+      })()`);
+      await delay(300);
+      continue;
+    }
+    if (initialText.includes('添加 API Key') || initialText.includes('登录 DeepSeek 账号')) {
+      throw new Error('DSH web UI requires a provider credential (test env key was not used)');
+    }
+    if (parsed.editable && initialText.includes(WORKSPACE_TITLE)) break;
+    await delay(150);
+  }
+  pageText = initialText;
+  checks.webUiRendered = Boolean(initialText) && initialText.includes(WORKSPACE_TITLE);
+  checks.modelReady = !initialText.includes('请选择模型') && !initialText.includes('添加 API Key');
+  if (!checks.webUiRendered) throw new Error('DSH web UI did not show the isolated workspace');
+  if (!checks.modelReady) throw new Error('DSH web model was not ready');
+
+  const focused = await evaluate(`(() => {
+    const editable = document.querySelector('[contenteditable="true"]');
+    if (!editable) return false;
+    editable.focus();
+    return document.activeElement === editable;
+  })()`);
+  if (!focused) throw new Error('composer not focusable');
+  await clearComposer();
+  await send('Input.insertText', { text: PROMPT });
+  await delay(200);
+  const composed = await evaluate(`document.querySelector('[contenteditable="true"]')?.innerText ?? null`);
+  if (!composed || !composed.includes('agent-beat web branch probe')) throw new Error('prompt did not enter the composer');
+  const sent = await evaluate(`(() => {
+    const button = document.querySelector('button[aria-label="发送消息"]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!sent) throw new Error('composer send button was unavailable');
+
+  let anchor = null;
+  for (let attempt = 0; attempt < 160; attempt += 1) {
+    try {
+      const ledger = await readLedger(workspace);
+      const anchors = await readDshAnchors(workspace, { ledger });
+      if (anchors.anchors.length === 1) { anchor = anchors.anchors[0]; break; }
+    } catch {
+      // The adapter writes the anchor after the artifact record; poll until present.
+    }
+    await delay(150);
+  }
+  checks.writeToolExposed = messageRequests[0]?.hasWriteTool === true;
+  checks.fileWritten = (await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null)) === 'v2\n';
+  checks.sessionAnchorRecorded = Boolean(anchor) && anchor.decisionId === decisionId &&
+    anchor.tool === 'write' && anchor.eventType === 'tool/call';
+  if (!checks.sessionAnchorRecorded) {
+    pageDebug = { text: await readText().catch(() => ''), requests: messageRequests };
+    throw new Error('DSH web UI write did not produce a session anchor');
+  }
+
+  // Type the human command into the real composer. The command has an input
+  // descriptor, so the UI first turns it into a leading claim; a second Enter
+  // submits the arguments if the first only accepted the command token.
+  await clearComposer();
+  await send('Input.insertText', { text: `/agent-beat branch ${decisionId} confirm` });
+  await delay(250);
+  const commandDraft = await evaluate(`document.querySelector('[contenteditable="true"]')?.innerText ?? null`);
+  checks.commandPreviewOrConfirmTyped = Boolean(commandDraft && commandDraft.includes('agent-beat branch'));
+  await pressEnter();
+  await delay(400);
+  await pressEnter();
+  checks.commandSubmitted = true;
+
+  let ledger = null;
+  let branch = null;
+  for (let attempt = 0; attempt < 160; attempt += 1) {
+    try {
+      ledger = await readLedger(workspace);
+      const journal = await readDshBranches(workspace, { ledger });
+      branch = journal.branches.find(item => item.decisionId === decisionId) ?? null;
+      if (branch?.status === 'forked' && branch.childSessionId) break;
+    } catch {
+      // The command runs asynchronously after the UI submission; poll the result.
+    }
+    await delay(150);
+  }
+  checks.handlerCompleted = handlerError === null;
+  if (!ledger) ledger = await readLedger(workspace);
+  const original = ledger.decisions.find(item => item.id === decisionId);
+  const transaction = ledger.transactions.find(item => item.decisionIds?.includes(decisionId));
+  checks.decisionReverted = original?.status === 'superseded';
+  checks.forkTransactionRecorded = transaction?.action === 'revert' &&
+    transaction?.confirmedBy === 'dsh-command' && original?.revertedBy === transaction?.id;
+  checks.fileRestored = (await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null)) === 'v1\n';
+  checks.branchJournalForked = branch?.status === 'forked' && typeof branch.childSessionId === 'string';
+  if (branch?.childSessionId) {
+    checks.childSessionPersisted = await hasChildFile(testHome, branch.childSessionId);
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      try {
+        const stored = JSON.parse(await readFile(join(testHome, 'storages', 'workspace.json'), 'utf8'));
+        checks.childInWorkspace = Object.values(stored.tables?.workspaces ?? {})
+          .some(item => Array.isArray(item.sessionIds) && item.sessionIds.includes(branch.childSessionId));
+      } catch {
+        checks.childInWorkspace = false;
+      }
+      if (checks.childInWorkspace) break;
+      await delay(100);
+    }
+  }
+  pageText = await readText().catch(() => pageText);
+  if (!checks.decisionReverted || !checks.branchJournalForked) {
+    pageDebug = { text: pageText.slice(-3000), requests: messageRequests };
+  }
+
+  const ok = Object.values(checks).every(Boolean);
+  process.stdout.write(`${JSON.stringify({
+    ok, checks, decisionId, anchor, branch, transaction: transaction ? {
+      id: transaction.id, action: transaction.action, confirmedBy: transaction.confirmedBy,
+      forkId: transaction.forkId, decisionIds: transaction.decisionIds,
+    } : null,
+    ledgerState: {
+      decisionStatus: original?.status, forkDecisionId: transaction?.forkId ?? null,
+      artifactStatus: ledger.artifacts.find(item => item.decisionId === decisionId)?.status ?? null,
+      reportText: await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null),
+    },
+    messageRequests, pageDebug, handlerError: handlerError?.message ?? null,
+    pageTextTail: pageText.slice(-1200),
+    stderr: redact(stderrTail).split(/\r?\n/).filter(Boolean).slice(-10),
+  }, null, 2)}\n`);
+  if (!ok) process.exitCode = 1;
+} catch (error) {
+  if (process.exitCode !== 2) process.exitCode = 1;
+  process.stderr.write(`DSH web branch probe failed: ${error?.message ?? error}\n`);
+  if (stderrTail) process.stderr.write(`${redact(stderrTail).slice(-500)}\n`);
+  if (pageText) process.stderr.write(`page text tail: ${pageText.slice(-1200)}\n`);
+} finally {
+  try { socket?.close(); } catch {}
+  if (chrome && chrome.exitCode === null) {
+    try { chrome.kill(); } catch {}
+  }
+  if (chromeProfile) await rm(chromeProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  if (web && web.exitCode === null) {
+    try { web.kill(); } catch {}
+    await delay(300);
+  }
+  if (mockServer) await new Promise(resolveClose => mockServer.close(resolveClose));
+  if (testHome) await rm(testHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+}

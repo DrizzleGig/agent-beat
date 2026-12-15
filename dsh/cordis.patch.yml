@@ -1,0 +1,10 @@
+# Agent Beat DSH bundle patch.
+# The subpath plugin auto-discovers a `.agent-beat/ledger.json` from each
+# session's working directory. Optional row config:
+#   root: absolute project path when the session directory is not the project
+#   scopeId: ledger scope (default: default)
+#   guardTools: [write, edit, apply_patch]
+- insert:
+    - id: agent-beat
+      name: 'agent-beat/dsh'
+      config: {}

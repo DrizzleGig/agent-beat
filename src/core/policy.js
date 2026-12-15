@@ -1,7 +1,8 @@
 // Risk classification and the Phase 0 gate. No I/O.
 import { fail } from './errors.js';
+import { pathKey } from './paths.js';
+import { describeOperation, pathRisk } from '../domains/code/operations.js';
 import {
-  DECISION_STATUS,
   OPEN_DECISION_STATUSES,
   RISKS,
 } from './schema.js';
@@ -72,44 +73,93 @@ export function countOpenDecisions(ledger, scopeId) {
   return openDecisionsInScope(ledger, scopeId).length;
 }
 
-/**
- * Phase 0 gate: a scope with any proposed/asked/answered decision is blocked.
- * Tool/path inspection belongs to Phase 1 host hooks; the CLI passes them through
- * only for forward compatibility.
- */
-export function evaluateGate({ ledger, scopeId = 'default', tool = null, path = null } = {}) {
-  const scope = ledger.scopes.find((item) => item.id === scopeId);
-  if (!scope) {
-    fail('NO_ACTIVE_SCOPE', `scope 不存在：${scopeId}`);
+// Match path segments without interpreting user globs as regular expressions.
+function matches(pattern, path) {
+  const parts = pathKey(pattern).split('/');
+  const names = pathKey(path).split('/');
+  const memo = new Map();
+  function visit(i, j) {
+    if (i === parts.length) return j === names.length;
+    const key = i + ',' + j;
+    if (memo.has(key)) return memo.get(key);
+    let result;
+    if (parts[i] === '**') {
+      result = visit(i + 1, j) || (j < names.length && visit(i, j + 1));
+    } else {
+      result = j < names.length && matchName(parts[i], names[j]) && visit(i + 1, j + 1);
+    }
+    memo.set(key, result);
+    return result;
   }
-  if (scope.status !== 'active') {
-    return { allowed: false, code: 'NO_ACTIVE_SCOPE', message: `scope ${scopeId} 不是 active`, decisionIds: [] };
+  return visit(0, 0);
+}
+
+function matchName(pattern, name) {
+  let i = 0, j = 0, star = -1, fallback = 0;
+  while (j < name.length) {
+    if (pattern[i] === '*') {
+      star = i++;
+      fallback = j;
+    } else if (pattern[i] === '?' || pattern[i] === name[j]) {
+      i++;
+      j++;
+    } else if (star >= 0) {
+      i = star + 1;
+      j = ++fallback;
+    } else return false;
   }
-  const pending = openDecisionsInScope(ledger, scopeId);
-  const blocking = pending.filter((decision) => (decision.action ?? 'gate') === 'gate');
-  const advisory = pending.filter((decision) => decision.action === 'ask');
-  if (blocking.length === 0) {
-    return {
-      allowed: true,
-      code: 'OK',
-      message: advisory.length
-        ? `没有 gate 级决策；另有 ${advisory.length} 个建议拍板：${advisory.map((item) => item.id).join('、')}`
-        : '没有待拍板决策',
-      decisionIds: [],
-      advisoryDecisionIds: advisory.map((item) => item.id),
-      tool,
-      path,
-    };
-  }
-  return {
-    allowed: false,
-    code: 'PENDING_DECISIONS',
-    message: `还有 ${blocking.length} 个 gate 级决策没拍板：${blocking.map((item) => item.id).join('、')}。先让作者选择，再继续。`,
-    decisionIds: blocking.map((item) => item.id),
-    advisoryDecisionIds: advisory.map((item) => item.id),
-    tool,
-    path,
+  while (pattern[i] === '*') i++;
+  return i === pattern.length;
+}
+
+export function evaluateGate({ ledger, scopeId = 'default', tool = null, path = null, paths, operation }) {
+  const scope = ledger.scopes.find(item => item.id === scopeId);
+  if (!scope) fail('NO_ACTIVE_SCOPE', `scope 不存在 ${scopeId}`);
+  const op = operation ?? describeOperation({ tool, path, paths });
+  const info = {
+    revision: ledger.revision, tool, path, paths: op.paths, scopeId,
+    coverage: 'local-check', advisoryDecisionIds: [],
   };
+  const result = (code, message, risk, decisionIds = [], action = actionForRisk(risk)) =>
+    ({ ...info, allowed: code === 'OK', code, message, risk, action, decisionIds });
+  if (scope.status !== 'active') return result('NO_ACTIVE_SCOPE', '范围未激活', 'high');
+  if (op.type === 'read') return result('OK', '只读操作', 'low', [], 'auto');
+  if (ledger.settings?.quarantined || ledger.transactions?.some(t => !['committed', 'reverted'].includes(t.status))) {
+    return result('PROJECT_QUARANTINED', '项目有未完成的恢复操作', 'critical');
+  }
+  if (op.type === 'external') return result('IRREVERSIBLE_REQUIRES_CONFIRM', '外部操作必须独立确认', 'critical');
+  if (op.type === 'unknown') return result('UNSUPPORTED_TOOL', '无法核验该工具的完整影响范围', 'high');
+
+  const globs = ledger.settings?.protectedGlobs ?? ['**/*'];
+  const protectedWrite = op.paths.some(file => globs.some(glob => matches(glob, file)));
+  const touched = new Set(op.paths.map(pathKey));
+  const overlaps = d => d.paths?.some(file => touched.has(pathKey(file)));
+  const pending = ledger.decisions.filter(d => OPEN_DECISION_STATUSES.includes(d.status) &&
+    (op.type === 'summary' ? d.scopeId === scopeId : (d.paths?.length ? overlaps(d) : protectedWrite)));
+  const blocking = pending.filter(d => (d.action ?? 'gate') === 'gate');
+  info.advisoryDecisionIds = pending.filter(d => d.action === 'ask').map(d => d.id);
+  const risk = op.paths.reduce((level, file) => maxRisk(level, pathRisk(file)), op.destructive ? 'critical' : 'low');
+  if (blocking.length) {
+    const incomplete = blocking.some(d => d.draft?.customText && !d.draft.changes.length);
+    const code = incomplete ? 'PENDING_STRUCTURED_CHANGES' : 'PENDING_DECISIONS';
+    return result(code, incomplete ? '自定原文尚缺结构化差分' : '目标仍有未确认的决定',
+      blocking.reduce((level, d) => maxRisk(level, d.risk ?? 'high'), risk), blocking.map(d => d.id));
+  }
+  if (op.destructive || risk === 'critical') return result('DECISION_REQUIRED', '破坏性或敏感目标缺少单独授权', 'critical');
+  const staged = ledger.artifacts?.filter(a => a.status === 'prepared' && a.files.some(f => touched.has(pathKey(f.path))));
+  if (staged?.length) {
+    return result('ARTIFACT_REQUIRED', '目标已有写前登记，请核对操作编号', 'high', staged.map(a => a.decisionId));
+  }
+  const related = ledger.decisions.filter(d => d.status === 'committed' && d.action === 'gate' && overlaps(d));
+  if (related.length) {
+    const latest = related.at(-1);
+    const approved = latest.resolvedBy === 'human' && latest.chosen?.changes?.length;
+    return result(approved ? 'ARTIFACT_REQUIRED' : 'DECISION_REQUIRED',
+      approved ? '决定已确认，仍需写前快照和操作绑定' : '该历史选择未授权此写入', 'high', [latest.id]);
+  }
+  if (risk === 'high') return result('DECISION_REQUIRED', '高风险目标缺少授权', risk);
+  return result('OK', info.advisoryDecisionIds.length ? '有建议确认的决定' : '未命中阻断条件',
+    risk, [], op.format && risk === 'low' ? 'auto' : actionForRisk(risk));
 }
 
 export function assertCanPlan(ledger, scopeId) {
@@ -117,12 +167,10 @@ export function assertCanPlan(ledger, scopeId) {
   if (!scope) fail('NO_ACTIVE_SCOPE', `scope 不存在：${scopeId}`);
   if (scope.status !== 'active') fail('NO_ACTIVE_SCOPE', `scope ${scopeId} 不是 active`);
   const open = openDecisionsInScope(ledger, scopeId);
-  const max = ledger.settings.maxQuestionsPerTask;
-  if (open.length >= max) {
-    fail('DECISION_BUDGET_EXCEEDED', `scope ${scopeId} 已有 ${open.length} 个待拍板决策（上限 ${max}）；先处理一个再继续`);
-  }
-  if (open.some((decision) => decision.status === DECISION_STATUS.ASKED)) {
-    fail('ONE_AT_A_TIME', `scope ${scopeId} 已有一个 asked 决策；一次只问一个`);
+  if (open.length) {
+    fail('ONE_AT_A_TIME', `范围 ${scopeId} 尚有未决问题 ${open[0].id}`, {
+      scopeId, decisionId: open[0].id, status: open[0].status,
+    });
   }
   return true;
 }

@@ -1,0 +1,22 @@
+# Example: add the agent-beat MCP connection to an isolated DSH profile patch.
+# Keep it out of the daily profile while testing. The MCP server takes one
+# explicit --root and exposes mcp__agentbeat__beat_* tool names.
+#
+# For the matching Skill, copy skills/agent-beat/SKILL.md to
+# <project>/.dsh/skills/agent-beat/SKILL.md (or another DSH-scanned root).
+#
+# command: if you use the DSH Electron executable as Node, keep
+# ELECTRON_RUN_AS_NODE: '1'; for a plain Node executable omit that env entry.
+- insert:
+    - id: agent-beat-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: agentbeat
+        transport: stdio
+        command: '<node executable or DSH Electron executable>'
+        args:
+          - '<absolute path to agent-beat>/bin/agent-beat-mcp.js'
+          - '--root'
+          - '<absolute path to the initialized project>'
+        env:
+          ELECTRON_RUN_AS_NODE: '1'

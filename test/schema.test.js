@@ -22,11 +22,11 @@ function errorCode(fn) {
   assert.fail('expected an AgentBeatError');
 }
 
-test('emptyLedger has schema v1, a valid hash, and survives validation', async (t) => {
+test('emptyLedger has schema v3, a valid hash, and survives validation', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'agent-beat-schema-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const ledger = emptyLedger({ name: 'demo', root });
-  assert.equal(ledger.schemaVersion, 1);
+  assert.equal(ledger.schemaVersion, 3);
   assert.equal(ledger.revision, 0);
   assert.equal(ledger.scopes[0].id, 'default');
   assert.match(ledger.integrity.ledgerHash, /^[a-f0-9]{64}$/);
@@ -74,4 +74,11 @@ test('no-op changes are rejected', () => {
   assert.equal(errorCode(() => normalizeChanges([
     { entity: 'x', key: 'y', from: 'same', to: 'same' },
   ])), 'NO_OP_CHANGE');
+});
+
+test('non-finite changes cannot be serialized as null, number and string stay distinct', () => {
+  for (const value of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => normalizeChanges([{ entity: 'x', key: 'k', from: 0, to: value }]), { code: 'INVALID_INPUT' });
+  }
+  assert.equal(normalizeChanges([{ entity: 'x', key: 'k', from: 1, to: '1' }])[0].to, '1');
 });

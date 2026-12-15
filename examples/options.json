@@ -2,6 +2,8 @@
   {
     "id": "a",
     "label": "现在升级",
+    "recommended": true,
+    "recommendationReason": "新功能需要 v5",
     "action": "改 package.json + 连接串 + 迁移脚本",
     "costs": ["半天", "需要回归测试"],
     "outcomes": ["支持新特性", "减少后续迁移成本"],

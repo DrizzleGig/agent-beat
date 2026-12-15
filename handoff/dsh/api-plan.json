@@ -1,0 +1,59 @@
+{
+  "scopeId": "default",
+  "title": "升级接口",
+  "question": "现在切换到 v2，还是保留 v1？",
+  "kind": "api",
+  "paths": [
+    "src/api.ts",
+    "docs/migrate-v2.md"
+  ],
+  "evidence": [
+    {
+      "id": "contract",
+      "kind": "file",
+      "path": "docs/api-contract.md",
+      "quote": "客户端需要 v2"
+    }
+  ],
+  "options": [
+    {
+      "id": "a",
+      "label": "切换到 v2",
+      "action": "修改接口，并补迁移说明",
+      "recommended": true,
+      "recommendationReason": "客户端需要 v2",
+      "costs": [
+        "联调"
+      ],
+      "outcomes": [
+        "接口升级"
+      ],
+      "informationGain": [
+        "核对迁移说明"
+      ],
+      "risks": [
+        "旧客户端可能失效"
+      ],
+      "changes": [
+        {
+          "entity": "repo.api",
+          "key": "version",
+          "from": 1,
+          "to": 2,
+          "evidenceId": "contract"
+        }
+      ],
+      "obligations": [
+        "补迁移说明"
+      ]
+    },
+    {
+      "id": "b",
+      "label": "保留 v1",
+      "action": "暂缓迁移",
+      "statusQuo": true,
+      "noChangeReason": "兼容旧客户端",
+      "changes": []
+    }
+  ]
+}

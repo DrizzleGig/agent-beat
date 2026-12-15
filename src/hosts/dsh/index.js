@@ -1,0 +1,573 @@
+// DeepSeek Harness host adapter. It keeps the policy, ledger and snapshot
+// semantics in agent-beat core and only translates DSH's native tool pipeline:
+//
+//   tools/pre-execute (async): re-read the project, gate the declared write,
+//   prepare one snapshot operation when the decision requires it;
+//   tools.guard (sync): repeat the gate and only pass a prepared claim with the
+//   same revision; tools/post-execute: record and verify the actual files.
+//
+// The adapter never grants approvals. A human still commits the decision
+// through the independent terminal (or another trusted human entry point).
+import { createHash, randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { artifactFor, artifactOperation } from '../../core/artifacts.js';
+import { gateProject, verifyDecision } from '../../core/decisions.js';
+import { readLedger } from '../../core/ledger.js';
+import { SAFE_MESSAGES } from '../../core/messages.js';
+import { pathKey } from '../../core/paths.js';
+import { toPosix } from '../../core/schema.js';
+import { gateProjectSync } from '../../core/sync.js';
+import { parseApplyPatch } from '../apply-patch.js';
+import { reasonText, safeCode } from '../host-errors.js';
+import {
+  claimDshArtifactLease, recordDshAnchor, recordDshCreationAnchor, releaseDshArtifactLease,
+} from './anchors.js';
+import { registerDshBranchCommand } from './command.js';
+
+export const inject = ['tools'];
+
+const DEFAULT_TOOLS = ['write', 'edit', 'apply_patch'];
+// Known DSH tools that may write through a shell, a persistent terminal, a
+// program, a workflow or an alternate editor. They cannot be parsed as exact
+// file targets here. `blockUncoveredWrites` is an opt-in conservative fence:
+// inside an agent-beat project these calls are refused instead of silently
+// bypassing the write gate. It is a named-list boundary, not an OS sandbox.
+const UNCOVERED_WRITE_TOOLS = Object.freeze(new Set([
+  'pwsh', 'pwsh_persistent', 'bash', 'bash_persistent',
+  'terminal_open', 'terminal_send', 'terminal_signal', 'terminal_close',
+  'workflow', 'run_code', 'str_replace_editor',
+]));
+
+function normalizeConfig(config = {}) {
+  const tools = Array.isArray(config.guardTools)
+    ? [...new Set(config.guardTools.filter(name => typeof name === 'string' && name.trim()))]
+    : [];
+  return {
+    guardTools: tools.length ? tools : DEFAULT_TOOLS,
+    scopeId: typeof config.scopeId === 'string' && config.scopeId.trim() ? config.scopeId.trim() : 'default',
+    root: typeof config.root === 'string' && config.root.trim() ? resolve(config.root) : null,
+    mcpServerName: typeof config.mcpServerName === 'string' && config.mcpServerName.trim()
+      ? config.mcpServerName.trim() : 'agentbeat',
+    blockUncoveredWrites: config.blockUncoveredWrites === true,
+  };
+}
+
+function ledgerRoot(start) {
+  let current = resolve(start);
+  for (;;) {
+    try {
+      if (statSync(join(current, '.agent-beat', 'ledger.json')).isFile()) return current;
+    } catch (error) {
+      // Permission/IO failures must not turn a project into an uncovered path.
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+function denial(code, message, decisionIds = []) {
+  const reason = reasonText(code, message, decisionIds);
+  return { kind: 'deny', reason, info: { name: 'agent-beat', code, reason } };
+}
+
+function denialFromError(error) {
+  const code = safeCode(error);
+  return denial(code, SAFE_MESSAGES[code]);
+}
+
+function denialFromVerdict(verdict) {
+  const code = typeof verdict?.code === 'string' && verdict.code ? verdict.code : 'INTERNAL_ERROR';
+  const message = SAFE_MESSAGES[code] ?? verdict?.message ?? SAFE_MESSAGES.INTERNAL_ERROR;
+  return denial(code, message, verdict?.decisionIds ?? []);
+}
+
+function operationIdFor(exec) {
+  const seed = `${exec.callId ?? ''}\u0000${exec.rootCallId ?? ''}\u0000${exec.agent?.id ?? ''}`;
+  return `dsh-${createHash('sha256').update(seed).digest('hex').slice(0, 20)}`;
+}
+
+export function createHostAdapter(ctx, config = {}) {
+  const options = normalizeConfig(config);
+  const claims = new WeakMap();
+  const leases = new Map();
+  const ownerId = randomUUID();
+
+  async function releaseLease(exec, claim = claims.get(exec)) {
+    if (!claim?.operationId) return;
+    if (leases.get(claim.operationId) === exec) leases.delete(claim.operationId);
+    try {
+      await releaseDshArtifactLease(claim.root, { operationId: claim.operationId, ownerId });
+    } catch {
+      // A lease left behind is reclaimable by TTL / dead-pid recovery.
+    }
+  }
+
+  function service(name) {
+    return typeof ctx.get === 'function' ? ctx.get(name) : undefined;
+  }
+
+  function workingDirectory(agent) {
+    const directory = service('workingDirectory');
+    if (directory && typeof directory.get === 'function' && agent?.session) {
+      try {
+        const cwd = directory.get(agent.session);
+        if (typeof cwd === 'string' && cwd) return cwd;
+      } catch {
+        // Fall through to the explicit config or session header.
+      }
+    }
+    const header = agent?.session?.header?.cwd;
+    return typeof header === 'string' && header ? header : null;
+  }
+
+  async function ensuredWorkingDirectory(agent, signal) {
+    const directory = service('workingDirectory');
+    if (directory && typeof directory.ensure === 'function' && agent) {
+      const cwd = await directory.ensure(agent, signal);
+      if (typeof cwd === 'string' && cwd) return cwd;
+    }
+    return workingDirectory(agent);
+  }
+
+  function projectFromCwd(cwd) {
+    if (options.root) return { root: options.root, cwd: cwd ?? options.root };
+    if (!cwd) return null;
+    const root = ledgerRoot(cwd);
+    return root ? { root, cwd } : null;
+  }
+
+  function projectForAgent(agent) {
+    return projectFromCwd(workingDirectory(agent));
+  }
+
+  async function projectForExec(exec) {
+    return projectFromCwd(await ensuredWorkingDirectory(exec.agent, exec.signal));
+  }
+
+  function projectFor(exec) {
+    return projectForAgent(exec.agent);
+  }
+
+  function homeRelative(value) {
+    return typeof value === 'string' &&
+      (value === '~' || value.startsWith('~/') || value.startsWith('~\\'));
+  }
+
+  function pathFor(project, value) {
+    if (typeof value !== 'string' || !value.trim()) return null;
+    // The DSH local filesystem expands a leading home prefix before resolving.
+    // Reject it in the pure fallback; the real host path goes through fs.resolve.
+    if (homeRelative(value)) return null;
+    let absolute;
+    try {
+      absolute = isAbsolute(value) ? resolve(value) : resolve(project.cwd, value);
+    } catch {
+      return null;
+    }
+    return toPosix(relative(project.root, absolute));
+  }
+
+  async function resolvedPathFor(project, value, signal) {
+    const filesystem = service('fs');
+    if (filesystem && typeof filesystem.resolve === 'function') {
+      const target = await filesystem.resolve(value, {
+        cwd: project.cwd, ...(signal ? { signal } : {}),
+      });
+      let actual = null;
+      if (typeof filesystem.processPath === 'function') {
+        try { actual = filesystem.processPath(target); } catch { actual = null; }
+      }
+      if (typeof actual !== 'string' || !actual) actual = target?.targetKey ?? target?.displayPath;
+      if (typeof actual !== 'string' || !actual) return null;
+      return toPosix(relative(project.root, actual));
+    }
+    return pathFor(project, value);
+  }
+
+  function rawTargetsFor(exec) {
+    if (exec.name === 'apply_patch') {
+      const parsed = parseApplyPatch(exec.arguments?.input);
+      if (!parsed.ok) return null;
+      return { kind: 'patch', operations: parsed.operations };
+    }
+    const value = exec.arguments?.file_path;
+    if (typeof value !== 'string' || !value.trim()) return null;
+    return { kind: 'write', operations: [{ action: 'write', path: value }] };
+  }
+
+  function addPath(paths, seen, value) {
+    if (value === null) return false;
+    const key = pathKey(value);
+    if (!seen.has(key)) {
+      seen.add(key);
+      paths.push(value);
+    }
+    return true;
+  }
+
+  async function targetsFor(exec, project) {
+    const raw = rawTargetsFor(exec);
+    if (!raw) return null;
+    if (raw.kind === 'write') {
+      const path = await resolvedPathFor(project, raw.operations[0].path, exec.signal);
+      return path === null ? null : { kind: 'write', paths: [path], structured: null };
+    }
+    const paths = [];
+    const seen = new Set();
+    const structured = [];
+    for (const operation of raw.operations) {
+      const path = await resolvedPathFor(project, operation.path, exec.signal);
+      if (!addPath(paths, seen, path)) return null;
+      if (operation.action === 'move') {
+        const to = await resolvedPathFor(project, operation.to, exec.signal);
+        if (!addPath(paths, seen, to)) return null;
+        structured.push({ action: 'move', path, to });
+      } else {
+        structured.push({ action: operation.action, path });
+      }
+    }
+    if (!paths.length) return null;
+    return { kind: 'patch', paths, structured };
+  }
+
+  function syncTargetsFor(exec, project) {
+    const raw = rawTargetsFor(exec);
+    if (!raw) return null;
+    if (raw.kind === 'write') {
+      const path = pathFor(project, raw.operations[0].path);
+      return path === null ? null : { kind: 'write', paths: [path], structured: null };
+    }
+    const paths = [];
+    const seen = new Set();
+    const structured = [];
+    for (const operation of raw.operations) {
+      const path = pathFor(project, operation.path);
+      if (!addPath(paths, seen, path)) return null;
+      if (operation.action === 'move') {
+        const to = pathFor(project, operation.to);
+        if (!addPath(paths, seen, to)) return null;
+        structured.push({ action: 'move', path, to });
+      } else {
+        structured.push({ action: operation.action, path });
+      }
+    }
+    if (!paths.length) return null;
+    return { kind: 'patch', paths, structured };
+  }
+
+  function gateInputFor(targets) {
+    return targets.kind === 'patch'
+      ? { tool: 'patch', paths: targets.structured }
+      : { tool: 'write', path: targets.paths[0] };
+  }
+
+  function guarded(exec) {
+    return options.guardTools.includes(exec.name);
+  }
+
+  function blockedUncovered(exec) {
+    if (!options.blockUncoveredWrites || !UNCOVERED_WRITE_TOOLS.has(exec.name)) return false;
+    return Boolean(projectFor(exec));
+  }
+
+  function isMcpPlan(exec) {
+    return exec.name === `mcp__${options.mcpServerName}__beat_plan`;
+  }
+
+  function isMcpPlanOrNext(exec) {
+    return isMcpPlan(exec) || exec.name === `mcp__${options.mcpServerName}__beat_next`;
+  }
+
+  function mcpPayload(result) {
+    const value = result?.value;
+    if (value?.structuredContent && typeof value.structuredContent === 'object') {
+      return value.structuredContent;
+    }
+    if (Array.isArray(value?.content)) {
+      const block = value.content.find(item => item?.type === 'text' && typeof item.text === 'string');
+      if (block) {
+        try { return JSON.parse(block.text); } catch { return null; }
+      }
+    }
+    return null;
+  }
+
+  async function recordCreatingCall(exec, result) {
+    if (!isMcpPlanOrNext(exec) || result?.isError === true) return;
+    const payload = mcpPayload(result);
+    if (!payload || payload.ok !== true || typeof payload.decision?.id !== 'string' ||
+        !payload.decision.id.trim()) return;
+    const project = await projectForExec(exec);
+    if (!project) return;
+    const ledger = await readLedger(project.root);
+    const decision = ledger.decisions.find(item => item.id === payload.decision.id);
+    if (!decision) return;
+    const session = exec.agent?.session;
+    if (!session || typeof session.readEvents !== 'function' || typeof session.id !== 'string') return;
+    const events = await session.readEvents();
+    const call = [...events].reverse().find(event =>
+      event?.type === 'tool/call' && event?.data?.callId === exec.callId &&
+      event?.data?.name === exec.name);
+    if (!call || !Number.isSafeInteger(call.seq) || call.seq < 0) return;
+    await recordDshCreationAnchor(project.root, {
+      decisionId: decision.id,
+      sessionId: session.id,
+      eventSeq: call.seq,
+      tool: exec.name,
+      callId: exec.callId,
+    });
+  }
+
+  function foreignHost(exec) {
+    return exec.host !== undefined && exec.host !== null;
+  }
+
+  async function preExecute(exec, next) {
+    if (!guarded(exec)) {
+      if (blockedUncovered(exec)) {
+        return denial('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，当前 profile 的 blockUncoveredWrites 已拒绝');
+      }
+      return next();
+    }
+    if (exec.signal?.aborted) return next();
+    let project;
+    try {
+      project = await projectForExec(exec);
+    } catch (error) {
+      if (exec.signal?.aborted) return next();
+      return denialFromError(error);
+    }
+    if (!project) return next();
+    if (foreignHost(exec)) return denial('UNSUPPORTED_TOOL', SAFE_MESSAGES.UNSUPPORTED_TOOL);
+    let targets;
+    try {
+      targets = await targetsFor(exec, project);
+    } catch (error) {
+      if (exec.signal?.aborted) return next();
+      return denialFromError(error);
+    }
+    if (!targets) return denial('INVALID_INPUT', SAFE_MESSAGES.INVALID_INPUT);
+    const gateInput = gateInputFor(targets);
+
+    let verdict;
+    try {
+      verdict = await gateProject(project.root, { scopeId: options.scopeId, ...gateInput });
+    } catch (error) {
+      return denialFromError(error);
+    }
+    if (verdict.allowed) {
+      claims.set(exec, {
+        root: project.root, scopeId: options.scopeId, decisionId: null, operationId: null,
+        tool: exec.name, gateInput, paths: targets.paths, cwd: project.cwd,
+        revision: verdict.revision,
+      });
+      return next();
+    }
+    if (verdict.code !== 'ARTIFACT_REQUIRED') return denialFromVerdict(verdict);
+    if (!Array.isArray(verdict.decisionIds) || verdict.decisionIds.length !== 1) {
+      return denial('ARTIFACT_REQUIRED', '需要唯一的目标决定才能准备写前快照');
+    }
+    const decisionId = verdict.decisionIds[0];
+
+    try {
+      const ledger = await readLedger(project.root);
+      const artifact = artifactFor(ledger, decisionId);
+      const decision = ledger.decisions.find(item => item.id === decisionId);
+      let operationId;
+      if (artifact?.status === 'prepared') {
+        operationId = artifact.id;
+      } else if (artifact) {
+        return denial('ARTIFACT_CONFLICT', '该决定已有登记产物；下一次修改需要新的决定');
+      } else {
+        const decisionPaths = new Set((decision?.paths ?? []).map(pathKey));
+        const targetPaths = new Set(targets.paths.map(pathKey));
+        if (!decision || decision.status !== 'committed' || decisionPaths.size === 0 ||
+            decisionPaths.size !== targetPaths.size ||
+            [...targetPaths].some(path => !decisionPaths.has(path))) {
+          return denial('ARTIFACT_REQUIRED',
+            'DSH 适配器只自动准备目标与已提交决定整组完全一致的写前快照；部分目标或组外目标需先处理决定');
+        }
+        operationId = operationIdFor(exec);
+        await artifactOperation(project.root, { id: decisionId, operationId, phase: 'prepare' });
+      }
+      const checked = await gateProject(project.root, {
+        scopeId: options.scopeId, tool: 'write', paths: targets.paths, operationId,
+      });
+      if (!checked.allowed) return denialFromVerdict(checked);
+      const owner = leases.get(operationId);
+      if (owner && owner !== exec) {
+        if (owner.signal?.aborted) leases.delete(operationId);
+        else return denial('ARTIFACT_CONFLICT', '该写前快照正被另一个 DSH 调用使用');
+      }
+      await claimDshArtifactLease(project.root, { operationId, ownerId });
+      claims.set(exec, {
+        root: project.root, scopeId: options.scopeId, decisionId, operationId,
+        tool: exec.name, gateInput, paths: targets.paths, cwd: project.cwd,
+        revision: checked.revision,
+      });
+      leases.set(operationId, exec);
+      return next();
+    } catch (error) {
+      return denialFromError(error);
+    }
+  }
+
+  function guard(exec) {
+    if (!guarded(exec)) {
+      if (blockedUncovered(exec)) {
+        return reasonText('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，当前 profile 的 blockUncoveredWrites 已拒绝');
+      }
+      return undefined;
+    }
+    const claim = claims.get(exec);
+    if (claim) {
+      const deny = (text) => {
+        void releaseLease(exec, claim);
+        return text;
+      };
+      let cwd = null;
+      try { cwd = workingDirectory(exec.agent); } catch { cwd = null; }
+      let current = false;
+      try {
+        current = cwd === claim.cwd && statSync(cwd).isDirectory();
+      } catch {
+        current = false;
+      }
+      if (!current) return deny(reasonText('DSH_CWD_CHANGED', SAFE_MESSAGES.DSH_CWD_CHANGED));
+      let verdict;
+      try {
+        verdict = gateProjectSync(claim.root, { scopeId: options.scopeId, ...claim.gateInput });
+      } catch (error) {
+        const code = safeCode(error);
+        return deny(reasonText(code, SAFE_MESSAGES[code]));
+      }
+      if (verdict.allowed) return undefined;
+      if (claim.operationId && claim.scopeId === options.scopeId && claim.revision === verdict.revision) {
+        return undefined;
+      }
+      return deny(reasonText(verdict.code, SAFE_MESSAGES[verdict.code] ?? verdict.message, verdict.decisionIds));
+    }
+    const project = projectFor(exec);
+    if (!project) return undefined;
+    if (foreignHost(exec)) return reasonText('UNSUPPORTED_TOOL', SAFE_MESSAGES.UNSUPPORTED_TOOL);
+    const targets = syncTargetsFor(exec, project);
+    if (!targets) return reasonText('INVALID_INPUT', SAFE_MESSAGES.INVALID_INPUT);
+    let verdict;
+    try {
+      verdict = gateProjectSync(project.root, { scopeId: options.scopeId, ...gateInputFor(targets) });
+    } catch (error) {
+      const code = safeCode(error);
+      return reasonText(code, SAFE_MESSAGES[code]);
+    }
+    if (verdict.allowed) return undefined;
+    return reasonText(verdict.code, SAFE_MESSAGES[verdict.code] ?? verdict.message, verdict.decisionIds);
+  }
+
+  async function postExecute(exec, result, next) {
+    const claim = claims.get(exec);
+    if (!claim) {
+      const outcome = await next();
+      if (!exec.signal?.aborted) {
+        try { await recordCreatingCall(exec, result); } catch {
+          // Creation anchors are optional host evidence; never hide a tool result.
+        }
+      }
+      return outcome;
+    }
+    claims.delete(exec);
+    if (!claim.operationId) return next();
+    try {
+      return await finalizeClaim(exec, claim, result, next);
+    } finally {
+      await releaseLease(exec, claim);
+    }
+  }
+
+  async function finalizeClaim(exec, claim, result, next) {
+    if (exec.signal?.aborted) return next();
+    const abortPrepared = async () => {
+      try {
+        await artifactOperation(claim.root, {
+          id: claim.decisionId, operationId: claim.operationId, phase: 'abort',
+        });
+      } catch {
+        // A changed file keeps the prepared artifact for human review.
+      }
+    };
+    if (result?.isError === true) {
+      await abortPrepared();
+      return next();
+    }
+    if (exec.name === 'apply_patch' && result?.value && typeof result.value === 'object' &&
+        (result.value.cancelled === true || !Array.isArray(result.value.operations) ||
+         result.value.operations.some(operation => operation?.status !== 'completed'))) {
+      // DSH reports a partial/unknown/cancelled commit as a successful tool
+      // result. Never register that as a complete artifact write.
+      await abortPrepared();
+      return next();
+    }
+    let recorded = false;
+    try {
+      const outcome = await artifactOperation(claim.root, {
+        id: claim.decisionId, operationId: claim.operationId, phase: 'record',
+      });
+      if (outcome?.replay === true) return next();
+      recorded = true;
+      await verifyDecision(claim.root, claim.decisionId).catch(() => {});
+    } catch (error) {
+      if (error?.code === 'NO_ARTIFACT_CHANGE') {
+        await abortPrepared();
+      }
+      // A snapshot/drift/check failure stays in the ledger for human review.
+      // Never hide the host tool's own result.
+    }
+    if (recorded) {
+      try {
+        const session = exec.agent?.session;
+        if (session && typeof session.readEvents === 'function' && typeof session.id === 'string') {
+          const events = await session.readEvents();
+          const call = [...events].reverse().find(event =>
+            event?.type === 'tool/call' && event?.data?.callId === exec.callId);
+          if (call && Number.isSafeInteger(call.seq) && call.seq >= 0) {
+            await recordDshAnchor(claim.root, {
+              decisionId: claim.decisionId,
+              sessionId: session.id,
+              eventSeq: call.seq,
+              tool: claim.tool,
+              callId: exec.callId,
+              artifactId: claim.operationId,
+            });
+          }
+        }
+      } catch {
+        // Anchors are optional host evidence; never hide the host tool's result.
+      }
+    }
+    return next();
+  }
+
+  return { options, preExecute, guard, postExecute, projectForAgent };
+}
+
+export function apply(ctx, config = {}) {
+  const adapter = createHostAdapter(ctx, config);
+  ctx.tools.guard(adapter.guard);
+  ctx.on('tools/pre-execute', adapter.preExecute);
+  ctx.on('tools/post-execute', adapter.postExecute);
+
+  const installCommand = (serviceCtx) => {
+    const commands = (typeof serviceCtx?.get === 'function' ? serviceCtx.get('commands') : undefined) ??
+      serviceCtx?.commands;
+    if (!commands || typeof commands.register !== 'function') return;
+    registerDshBranchCommand(commands, { ctx, projectForAgent: adapter.projectForAgent });
+  };
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['commands'], installCommand);
+  } else {
+    installCommand(ctx);
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Beat",
+    "description": "Decision checkpoints for AI agents, with a local decision ledger, MCP tools, a read-only live panel and a DSH write guard."
+  }
+}

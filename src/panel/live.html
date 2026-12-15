@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>实时面板 · agent-beat</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar"><div class="frame">
+  <div class="logo">agent-beat</div>
+  <div id="project" class="project"></div>
+  <div class="right">
+    <span id="stamp" class="stamp"></span>
+    <span class="live">实时面板</span>
+    <button id="health" class="ghost" type="button">健康检查</button>
+    <button id="refresh" class="ghost" type="button">刷新</button>
+    <button id="rotate" class="ghost" type="button">轮换会话</button>
+  </div>
+</div></header>
+<main class="frame">
+  <div id="banner" class="banner" role="alert" hidden></div>
+  <section id="auth" class="auth" hidden>
+    <h1>需要从启动终端打开面板</h1>
+    <p class="muted">一次性启动凭据只能兑换一次。请运行 <code>agent-beat-panel --root &lt;项目目录&gt;</code>，然后打开终端打印的本地链接。若链接已过期，重新启动面板即可获得新链接。</p>
+  </section>
+  <div id="app" hidden>
+    <div class="heading">
+      <div>
+        <h1>实时决策面板</h1>
+        <p id="summary" class="small muted"></p>
+        <p id="auto" class="small muted"></p>
+        <p id="note" class="small muted" role="status"></p>
+      </div>
+    </div>
+    <section class="write-grid" aria-label="受控写入">
+      <details class="box write-box" id="create-box">
+        <summary>创建新决定</summary>
+        <p class="small muted">按当前范围提交一个结构化决定；它会成为新的待确认问题。提交前仍会要求输入确认短语，创建本身不会修改工作区文件。</p>
+        <label class="small" for="create-json">决定 JSON（title、question、kind、options、evidence、paths 等）</label>
+        <textarea id="create-json" rows="10" spellcheck="false"></textarea>
+        <div class="preview-actions">
+          <button id="create-btn" class="ghost" type="button">创建决定</button>
+          <button id="create-template" class="ghost" type="button">恢复模板</button>
+        </div>
+      </details>
+      <details class="box write-box" id="grant-box">
+        <summary>自动选择授权</summary>
+        <p class="small muted">仅对之后的新提案生效，最多 5 次或 30 分钟；目标文件、类型与事实键必须完全匹配，高风险和受保护路径不能授权。当前授权状态见页首。</p>
+        <div class="form-grid">
+          <label class="small" for="grant-kind">类型<select id="grant-kind">
+            <option value="architecture">architecture</option>
+            <option value="dependency">dependency</option>
+            <option value="scope">scope</option>
+            <option value="content">content</option>
+            <option value="other">other</option>
+          </select></label>
+          <label class="small" for="grant-paths">目标文件 JSON 数组<input id="grant-paths" type="text" placeholder='[&quot;notes.md&quot;]'></label>
+          <label class="small" for="grant-entity">事实实体<input id="grant-entity" type="text" placeholder="docs"></label>
+          <label class="small" for="grant-key">事实键<input id="grant-key" type="text" placeholder="outline"></label>
+        </div>
+        <div class="preview-actions">
+          <button id="grant-btn" class="ghost" type="button">授予自动选择</button>
+          <button id="revoke-auto-btn" class="ghost" type="button">撤销当前授权</button>
+        </div>
+      </details>
+    </section>
+    <section class="overview" aria-label="当前范围概要">
+      <div class="box"><h2>生效事实</h2><div id="facts" class="list"></div></div>
+      <div class="box"><h2>开放待办</h2><div id="obligations" class="list"></div></div>
+      <div class="box"><h2>待确认问题</h2><div id="pending" class="list"></div></div>
+      <div class="box"><h2>产物状态</h2><div id="outputs" class="list"></div></div>
+    </section>
+    <div class="box timeline-box" aria-label="最近时间线">
+      <h2>最近时间线</h2>
+      <div id="timeline" class="list"></div>
+    </div>
+    <div id="healthbox" class="box health-box" aria-label="健康检查" hidden>
+      <h2>健康检查</h2>
+      <div id="healthchecks" class="list"></div>
+    </div>
+    <div class="layout">
+      <aside>
+        <div class="line"><h2>决策</h2><span id="count" class="small muted"></span></div>
+        <input id="search" type="search" aria-label="搜索决定" placeholder="搜索问题、选项或编号">
+        <nav id="routes" class="routes" aria-label="决策路线"></nav>
+      </aside>
+      <article id="detail" aria-live="polite" aria-label="决策详情"></article>
+    </div>
+    <p class="foot">面板可创建决定、保存自定回答与结构化差分、取消提案、确认已有选项或已保存草稿、预览并确认回退，以及授予/撤销限定范围的自动选择。所有写入都需要已认证的本地会话、当前版本和确认短语；面板不运行任意命令，也不是身份证明。</p>
+  </div>
+</main>
+<script src="/app.js" defer></script>
+</body>
+</html>

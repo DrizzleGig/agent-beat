@@ -1,70 +1,140 @@
-// Cross-process single-writer lock.
-// O_EXCL create + heartbeat + stale detection. No third-party dependency.
-import { open, readFile, stat, unlink, writeFile, mkdir } from 'node:fs/promises';
+// Cooperative single-writer lock for a local filesystem.
+import { mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { join, dirname } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from './errors.js';
 import { nowIso } from './ids.js';
+import { localDirectory } from './snapshots.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_STALE_MS = 60_000;
 const DEFAULT_HEARTBEAT_MS = 15_000;
-const INVALID_LOCK_GRACE_MS = 5000;
 
 export function lockPath(root) {
   return join(root, '.agent-beat', 'lock');
 }
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function pidAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error?.code === 'ESRCH') return false;
-    // EPERM means the process exists but we cannot signal it.
-    return true;
-  }
-}
-
+// An empty or truncated record can be an acquisition in progress. Never steal it.
 async function readLock(file) {
   try {
-    const raw = await readFile(file, 'utf8');
-    const value = JSON.parse(raw);
-    return value && typeof value === 'object' ? value : null;
-  } catch {
-    return null;
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    return record && typeof record === 'object' ? record : {};
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error instanceof SyntaxError) return {};
+    throw error;
   }
 }
 
-async function lockAgeMs(file) {
+function validTime(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString() === value;
+}
+
+function lockState(record, staleMs) {
+  if (!record) return 'free';
+  const { token, pid, hostname: host, heartbeatAt } = record;
+  if (typeof token !== 'string' || !token.trim() || !Number.isSafeInteger(pid) || pid <= 0 ||
+      typeof host !== 'string' || !host || !validTime(record.startedAt) || !validTime(heartbeatAt)) return 'invalid';
+  if (host !== hostname()) return 'foreign';
+  const expired = Date.now() - Date.parse(heartbeatAt) > staleMs;
   try {
-    const info = await stat(file);
-    return Date.now() - info.mtimeMs;
-  } catch {
-    return Number.POSITIVE_INFINITY;
+    process.kill(pid, 0);
+    return expired ? 'live-delayed' : 'held';
+  } catch (error) {
+    if (error.code !== 'ESRCH') return 'unknown';
+    return expired ? 'stale' : 'waiting-for-expiry';
   }
 }
 
-async function isStale(record, file, staleMs) {
-  if (!record || typeof record.token !== 'string') {
-    return (await lockAgeMs(file)) > INVALID_LOCK_GRACE_MS;
-  }
-  const heartbeat = Date.parse(record.heartbeatAt ?? record.startedAt ?? '');
-  if (Number.isFinite(heartbeat) && Date.now() - heartbeat > staleMs) return true;
-  if (!pidAlive(Number(record.pid))) return true;
-  return false;
+function describeLock(record, state) {
+  if (!record) return null;
+  if (state === 'invalid') return { state };
+  const { pid, hostname, startedAt, heartbeatAt } = record;
+  return { state, pid, hostname, startedAt, heartbeatAt };
 }
 
-/**
- * Acquire the project lock.
- * @returns {Promise<{token: string, release: () => Promise<void>}>}
- */
+// Serialize recovery for this specific generation. A delayed second contender
+// must reread the path after claiming it, even when it saw the same stale lock.
+async function recoverStale(file, old, staleMs) {
+  const generation = createHash('sha256').update(old.token).digest('hex');
+  const claim = `${file}.recover-${generation}`;
+  let guard;
+  try {
+    guard = await open(claim, 'wx', 0o600);
+  } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  }
+  try {
+    const current = await readLock(file);
+    if (current?.token !== old.token || lockState(current, staleMs) !== 'stale') return false;
+    await unlink(file);
+    return true;
+  } finally {
+    await guard.close();
+    await unlink(claim);
+  }
+}
+
+function heldLock(file, handle, record, heartbeatMs) {
+  let pending;
+  let releasing;
+  let lost = false;
+  function isOwner(current) {
+    return current?.token === record.token && current.pid === record.pid &&
+      current.hostname === record.hostname && current.startedAt === record.startedAt;
+  }
+
+  async function assertOwned() {
+    const current = await readLock(file);
+    if (lost || releasing || !isOwner(current) || !validTime(current.heartbeatAt)) {
+      lost = true;
+      fail('REVISION_CONFLICT', '已失去账本写锁，请重新读取当前版本', { reason: 'lock-lost' });
+    }
+  }
+
+  async function heartbeat() {
+    await assertOwned();
+    // All timestamps are fixed-width ISO strings. Write through the original
+    // descriptor without truncating or reopening a possibly replaced path.
+    record.heartbeatAt = nowIso();
+    await handle.write(JSON.stringify(record), 0, 'utf8');
+  }
+
+  const timer = setInterval(() => {
+    if (pending) return;
+    pending = heartbeat().catch(() => {
+      lost = true;
+      clearInterval(timer);
+    }).finally(() => { pending = undefined; });
+  }, heartbeatMs);
+  timer.unref();
+
+  async function release() {
+    clearInterval(timer);
+    await pending;
+    await handle.close();
+    if (isOwner(await readLock(file))) await unlink(file);
+  }
+
+  return { token: record.token, assertOwned, release: () => releasing ??= release() };
+}
+
+async function tryAcquire(file, staleMs) {
+  try {
+    return { handle: await open(file, 'wx', 0o600) };
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const current = await readLock(file);
+  const state = lockState(current, staleMs);
+  if (state === 'stale' && await recoverStale(file, current, staleMs)) return { state: 'free' };
+  return { state, holder: describeLock(current, state) };
+}
+
 export async function acquireLock(root, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   staleMs = DEFAULT_STALE_MS,
@@ -72,72 +142,49 @@ export async function acquireLock(root, {
 } = {}) {
   const file = lockPath(root);
   await mkdir(dirname(file), { recursive: true });
-  const token = randomBytes(8).toString('hex');
-  const deadline = Date.now() + timeoutMs;
-
+  await localDirectory(dirname(file));
+  const deadline = performance.now() + timeoutMs;
+  let backoff = 10;
   for (;;) {
-    let handle = null;
+    let attempt;
     try {
-      handle = await open(file, 'wx');
-      const record = {
-        pid: process.pid,
-        hostname: hostname(),
-        token,
-        startedAt: nowIso(),
-        heartbeatAt: nowIso(),
-      };
-      await handle.writeFile(JSON.stringify(record), 'utf8');
-      await handle.close();
-      handle = null;
-
-      const interval = setInterval(async () => {
-        try {
-          const current = await readLock(file);
-          if (!current || current.token !== token) {
-            clearInterval(interval);
-            return;
-          }
-          await writeFile(file, JSON.stringify({ ...record, heartbeatAt: nowIso() }), 'utf8');
-        } catch {
-          // A failed heartbeat is not fatal; the next writer will see a stale lock.
-        }
-      }, heartbeatMs);
-      interval.unref?.();
-
-      return {
-        token,
-        async release() {
-          clearInterval(interval);
-          try {
-            const current = await readLock(file);
-            if (current?.token === token) await unlink(file);
-          } catch {
-            // Already released or replaced; nothing to do.
-          }
-        },
-      };
+      attempt = await tryAcquire(file, staleMs);
     } catch (error) {
-      if (handle) {
-        try { await handle.close(); } catch {}
-      }
-      if (error?.code !== 'EEXIST') throw error;
+      // Windows can deny open while a previous handle is pending deletion.
+      // Retry acquisition only. Never retry a mutation or steal an unreadable lock.
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      attempt = { state: 'inaccessible', holder: { state: 'inaccessible', code: error.code } };
     }
-
-    const current = await readLock(file);
-    if (await isStale(current, file, staleMs)) {
-      try { await unlink(file); } catch {}
+    const { handle, state, holder } = attempt;
+    if (!handle) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        fail('LOCK_TIMEOUT', `等待账本写锁超时（${state}），请运行 agent-beat doctor`, {
+          path: file, holder,
+        });
+      }
+      if (state !== 'free') await delay(Math.min(backoff, remaining));
+      backoff = Math.min(backoff * 2, 100);
       continue;
     }
-    if (Date.now() >= deadline) {
-      fail('LOCK_TIMEOUT', `拿不到写锁（${file}）；另一个 agent-beat 进程正在写账本`, {
-        path: file,
-        holder: current,
-      });
+
+    const now = nowIso();
+    const record = {
+      pid: process.pid, hostname: hostname(), token: randomBytes(16).toString('hex'),
+      startedAt: now, heartbeatAt: now,
+    };
+    try {
+      await handle.writeFile(JSON.stringify(record), 'utf8');
+      return heldLock(file, handle, record, heartbeatMs);
+    } catch (error) {
+      await handle.close();
+      await unlink(file);
+      throw error;
     }
-    await delay(50);
   }
 }
 
 export async function readLockInfo(root) {
-  return readLock(lockPath(root));
+  const record = await readLock(lockPath(root));
+  return describeLock(record, lockState(record, DEFAULT_STALE_MS));
 }

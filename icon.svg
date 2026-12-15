@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Agent Beat">
+  <rect width="128" height="128" rx="26" fill="#122e2b"/>
+  <path d="M36 38v52M36 64h30m0 0 18-18m-18 18 18 18" fill="none" stroke="#83dfb9" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="36" cy="34" r="9" fill="#f9fffc"/>
+  <circle cx="36" cy="64" r="7" fill="#83dfb9"/>
+  <circle cx="36" cy="94" r="9" fill="#f9fffc"/>
+  <circle cx="88" cy="46" r="9" fill="#83dfb9"/>
+  <circle cx="88" cy="82" r="9" fill="#f0c27a"/>
+  <path d="m83 78 4 4 8-9" fill="none" stroke="#122e2b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

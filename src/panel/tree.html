@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-beatlocal'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>决策树 · agent-beat</title>
+<style>
+:root{color-scheme:light;--ink:#172c2b;--muted:#586f6c;--edge:#d9e3df;--paper:#fff;--a:#087260;--mint:#e4f4ee;--gold:#92501a;--mono:Consolas,'SFMono-Regular',monospace}
+*{box-sizing:border-box}body{margin:0;background:#f3f6f3;color:var(--ink);font:15px/1.6 'Segoe UI','Microsoft YaHei',sans-serif}
+button,input,select{font:inherit;color:inherit}button{border:0;background:none;cursor:pointer;text-align:left}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #0c8777;outline-offset:2px}
+h1,h2,h3,p{margin:0}span,h1,h2,h3,p,div,button,code{overflow-wrap:anywhere}
+.frame{max-width:1440px;margin:auto;padding:0 4.6%}
+header{background:#122e2b;color:#f9fffc}.bar,.line,.inline{display:flex;align-items:center;gap:12px}.bar{height:68px}
+.logo{display:flex;align-items:center;gap:10px;font:700 21px var(--mono);letter-spacing:-1px}.project{border-left:1px solid #57726a;padding-left:20px;margin-left:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.right{margin-left:auto}.stamp{white-space:nowrap;color:#c2d9d2;font-size:13px}.stamp:before{content:'◉';color:#83dfb9;margin-right:8px}
+.mono,code{font-family:var(--mono);font-size:13px}.muted{color:var(--muted)}.small{font-size:13px}
+.heading{display:flex;align-items:center;justify-content:space-between;margin:30px 0 22px;gap:14px}.heading h1{font-size:30px;letter-spacing:-1px}
+.layout{display:grid;grid-template-columns:minmax(290px,31%) minmax(0,1fr);gap:20px;align-items:start;padding-bottom:36px}
+aside,article{min-width:0;background:white;border:1px solid var(--edge);border-radius:16px;box-shadow:0 3px 5px #132f2704}
+aside{padding:21px 17px}h2{font-size:18px}h3{font-size:16px}.line{justify-content:space-between;flex-wrap:wrap}
+aside>.line{padding:0 4px;margin-bottom:17px}select,input{width:100%;border:1px solid #ccd9d4;background:#fafcfa;border-radius:8px;padding:9px 12px;font-size:14px;min-width:0}
+select{margin-top:9px}.routes{margin-top:19px;scrollbar-width:thin;max-height:calc(100vh - 419px);min-height:200px;overflow:auto;padding:4px}
+.node{position:relative;padding-left:24px;margin-left:var(--indent);border-left:1px solid #bdd0c9;padding-bottom:9px}
+.node:last-child{border-left:1px solid transparent}.node:before{position:absolute;content:'';height:1px;background:#bdd0c9;width:21px;top:25px;left:-1px}
+.node:last-child:before{height:25px;top:0;background:none;border-bottom:1px solid #bdd0c9;border-left:1px solid #bdd0c9}
+.node:after{position:absolute;content:'';height:8px;width:8px;top:20px;left:-6px;border-radius:50%;background:#83a19a;border:2px solid white;box-shadow:0 0 0 1px #83a19a}
+.node.active:after{background:var(--a);box-shadow:0 0 0 2px var(--a)}.node.past:after{background:#d1a375;box-shadow:0 0 0 1px #c3986d}
+.node>button{display:block;width:100%;border-radius:10px;padding:10px 12px;border:1px solid transparent}.node>button:hover,.ghost:hover{background:#f3f7f5}
+.node.active>button{background:#e9f6ef;border-color:#91caba}.node strong{display:block;margin:3px 0 1px}
+.node .line{gap:6px;font-size:12px;color:var(--muted)}.node .mono{font-size:12px}.node .small{display:block}
+.badge{border-radius:6px;padding:3px 8px;font-size:12px;background:#eef2f1;color:#536563;font-weight:600;white-space:nowrap}
+.green{color:#076354;background:var(--mint)}.amber{background:#fdf0df;color:var(--gold)}.blue{background:#e8edfc;color:#364ba0}
+.foot{border-top:1px solid var(--edge);padding:16px 3px 0;margin-top:14px;color:var(--muted);font-size:13px}
+article{padding:27px 30px 23px}article .inline{gap:9px;flex-wrap:wrap}.question{font-size:25px;line-height:1.4;margin:14px 0 9px;letter-spacing:-.4px}
+section{border-top:1px solid var(--edge);margin-top:23px;padding-top:20px}section h3{margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{border:1px solid var(--edge);border-radius:11px;padding:16px 17px;background:#fcfdfc}.card.chosen{background:#eff9f4;border-color:#54a58e;box-shadow:inset 0 0 0 1px #54a58e}
+.card h3{margin:10px 0 6px}.card p{font-size:14px;margin-top:7px;color:var(--muted)}
+.card code{display:block;margin-top:12px;color:#345c54;font-size:13px;white-space:pre-wrap}.chip{display:inline-grid;place-items:center;min-width:26px;padding:2px 6px;background:#e5ebe7;border-radius:6px;font:600 14px/22px var(--mono)}
+.chosen .chip{background:var(--a);color:white}.badge+.badge{margin-left:5px}
+.cross{display:flex;gap:16px;align-items:center;background:#f4f7f5;border-radius:10px;padding:13px 16px;margin:19px 0 0}.cross>div,.cross>button{flex:1;min-width:0;padding:0}.cross strong{display:block;margin-top:2px}.cross .arrow{color:#79988a;font-size:22px}.cross button:hover strong{text-decoration:underline}
+.row{padding:10px 0;border-bottom:1px solid #edf1ef}.row:last-child{border:none}
+.primary,.ghost{display:inline-block;padding:9px 15px;border-radius:8px;font-weight:600;font-size:14px}
+.primary{background:var(--a);color:#fff}.primary:hover{background:#055446}.ghost{border:1px solid var(--edge);color:var(--a)}
+.link{font-size:14px;color:var(--a);text-decoration:underline;padding:1px 0}
+.notice{padding:14px 16px;background:#fcf6e9;border-left:3px solid #bd853b;border-radius:4px;margin-top:15px;font-size:14px}
+.cmd{background:#18342f;color:#e2f9f1;display:block;padding:11px 14px;border-radius:7px;margin-top:12px;user-select:all}
+.empty{padding:35px 10px;text-align:center;color:var(--muted)}
+@media(max-width:950px){.frame{padding:0 2.6%}.layout{gap:14px}article{padding:22px}aside{padding:16px 11px}.grid{grid-template-columns:1fr}}
+@media(max-width:740px){.frame{padding:0 15px}.layout{display:flex;flex-direction:column}aside,article{width:100%;padding:16px}.bar{height:56px}.project{display:none}.logo{font-size:18px}.heading{margin:15px 0}.heading h1{font-size:23px}.heading .small{max-width:64%;text-align:right;font-size:12px;text-wrap:balance}.routes{max-height:230px;min-height:auto}.foot{display:none}.question{font-size:21px}.cross{padding:11px;gap:10px}.cross strong{font-size:14px}.node>button{padding:8px 10px}.node{padding-left:17px}}
+</style>
+</head>
+<body>
+<header><div class="bar frame">
+  <div class="logo"><svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M6 5v13c0 5 3 8 8 8h10M6 18c10 0 10-11 19-11" stroke="#8ae4bf" stroke-width="2.5"/><g fill="#aef6d9"><circle cx="6" cy="5" r="4"/><circle cx="25" cy="7" r="4"/><circle cx="25" cy="26" r="4"/></g></svg>agent-beat</div>
+  <div id="project" class="project"></div><span id="stamp" class="stamp right"></span>
+</div></header>
+<main class="frame">
+  <div class="heading"><h1>决策回顾</h1><p id="summary" class="small muted"></p></div>
+  <div class="layout">
+    <aside>
+      <div class="line"><h2>决策树</h2><span class="small muted" id="count"></span></div>
+      <input type="search" id="search" aria-label="搜索决定" placeholder="搜索问题、选项或编号">
+      <select id="filter" aria-label="按文件筛选"><option value="">全部文件</option></select>
+      <nav class="routes" id="routes" aria-label="决策路线"></nav>
+      <p class="foot">选中节点可对照推荐与实际选择。旧路线保留在树中，可随时回看。</p>
+    </aside>
+    <article id="detail" aria-live="polite" aria-label="决策详情"></article>
+  </div>
+</main>
+<script id="snapshot" type="application/json">{"project":"商品销量汇总","demo":true,"revision":18,"nodes":[{"id":"d-0001","title":"订单范围","question":"哪些订单计入销量？","options":[{"id":"a","label":"全部有效订单","action":"排除取消和退款的订单。","recommended":true},{"id":"b","label":"仅已完成订单","action":"只计入已经签收的订单。"}],"selected":"a","answer":"全部有效订单","resolvedBy":"policy","status":"committed","paths":["orders.json"],"dependsOn":[]},{"id":"d-0002","title":"商品编号规则","question":"商品编号该按数字还是文本处理？","options":[{"id":"a","label":"按整数合并","action":"把 00127 和 127 视作同一商品。","recommended":true,"reason":"输入编号只包含数字。","changes":[{"key":"productId","from":"unset","to":"integer"}]},{"id":"b","label":"保留原始文本","action":"区分 00127 和 127，分别统计销量。","changes":[{"key":"productId","from":"unset","to":"text"}]}],"selected":"a","answer":"按整数合并","resolvedBy":"policy","status":"superseded","paths":["report.json"],"artifactStatus":"reverted","dependsOn":["d-0001"],"evidence":[{"uri":"orders.json"}],"result":"127 合计 100 件"},{"id":"d-0003","title":"商品编号规则","question":"商品编号该按数字还是文本处理？","options":[{"id":"a","label":"按整数合并","action":"把 00127 和 127 视作同一商品。","recommended":true,"reason":"输入编号只包含数字。","changes":[{"key":"productId","from":"unset","to":"integer"}]},{"id":"b","label":"保留原始文本","action":"区分 00127 和 127，分别统计销量。","changes":[{"key":"productId","from":"unset","to":"text"}]}],"selected":"b","answer":"保留原始文本","resolvedBy":"human","status":"committed","paths":["report.json"],"artifactStatus":"recorded","dependsOn":["d-0001"],"evidence":[{"uri":"orders.json"}],"result":"00127 为 40 件，127 为 60 件","forkedFrom":"d-0002"},{"id":"d-0004","title":"销量汇总方式","question":"用哪种方式展示销量？","options":[{"id":"a","label":"按商品小计","action":"保留每个编号的独立销量及总计。","recommended":true},{"id":"b","label":"只显示总量","action":"将所有商品汇总。"}],"selected":"a","answer":"按商品小计","resolvedBy":"policy","status":"committed","paths":["summary.md"],"dependsOn":["d-0003"],"artifactStatus":"recorded","evidence":[{"uri":"report.json"}]}]}</script>
+<script nonce="beatlocal">
+'use strict';
+const $ = id => document.getElementById(id);
+const data = JSON.parse($('snapshot').textContent);
+const { nodes } = data;
+const byId = new Map(nodes.map(n => [n.id, n]));
+const statusText = {committed:'当前生效', superseded:'已撤回', proposed:'待选择', asked:'待回答', answered:'草稿待确认', cancelled:'已取消'};
+const artifacts = {prepared:'已存写前快照', recorded:'已登记', reverted:'已回退'};
+const origin = n => ({human:'人工选择',policy:'自动采用',legacy:'历史记录'}[n.resolvedBy] || '尚未选择');
+const title = n => n.forkedFrom ? n.title + ' · 改选' : n.title;
+let selected = nodes.findLast(n => n.forkedFrom && n.status !== 'superseded')?.id ??
+  nodes.findLast(n => n.match)?.id ?? nodes.at(-1)?.id;
+function add(parent, tag, text, cls = '') {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text != null) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function link(parent, n, text, cls = 'link') {
+  const el = add(parent, 'button', text, cls);
+  el.onclick = () => {
+    selected = n.id;
+    $('filter').value = '';
+    $('search').value = '';
+    refresh(true);
+  };
+  return el;
+}
+function detail(n) {
+  const body = $('detail');
+  body.replaceChildren();
+  if (!n) return add(body, 'p', '没有匹配的节点，请调整筛选条件。', 'empty');
+  const info = add(body, 'div', null, 'inline');
+  add(info, 'span', n.id, 'mono muted');
+  add(info, 'span', statusText[n.status], 'badge ' + (n.status === 'committed' ? 'green' : 'amber'));
+  add(info, 'span', origin(n), 'small muted');
+  add(info, 'span', n.scopeId || 'default', 'right mono muted');
+  add(body, 'h2', n.question, 'question');
+  if (n.dependsOn.length) {
+    const parents = add(body, 'div', null, 'inline small muted');
+    add(parents, 'span', '依赖');
+    for (const id of n.dependsOn) if (byId.has(id)) link(parents, byId.get(id), id + ' ' + byId.get(id).title);
+  }
+  const left = byId.get(n.forkedFrom) || n;
+  const right = n.forkedFrom ? n : nodes.find(child => child.forkedFrom === n.id);
+  if (right) {
+    const compare = add(body, 'div', null, 'cross');
+    for (const item of [left, right]) {
+      if (item === right) add(compare, 'span', '→', 'arrow');
+      const cell = item === n ? add(compare, 'div') : link(compare, item, null, 'other');
+      add(cell, 'span', (item === left ? '原路线' : '改选路线') + ' · ' + item.id, 'small muted');
+      add(cell, 'strong', item.answer || statusText[item.status]);
+      if (data.demo && item.result) add(cell, 'span', item.result, 'small muted');
+    }
+  }
+  const choice = add(body, 'section');
+  add(choice, 'h3', '当时的选择');
+  const cards = add(choice, 'div', null, 'grid');
+  const options = [...n.options];
+  if (!n.selected && n.answer) options.push({id:'自定',label:n.answer,custom:true,changes:n.changes});
+  for (const o of options) {
+    const used = o.id === n.selected || o.custom;
+    const card = add(cards, 'div', null, 'card' + (used ? ' chosen' : ''));
+    const bar = add(card, 'div', null, 'line');
+    add(bar, 'span', o.id, 'chip');
+    const tags = add(bar, 'div');
+    if (o.recommended) add(tags, 'span', '推荐', 'badge blue');
+    if (used) add(tags, 'span', '✓ 当时采用', 'badge green');
+    add(card, 'h3', o.label);
+    if (o.action && o.action !== o.label) add(card, 'p', o.action);
+    if (o.reason) add(card, 'p', '依据 · ' + o.reason);
+    if (o.risks?.length) add(card, 'p', '风险 · ' + o.risks.join('，'));
+    for (const c of o.changes || []) add(card, 'code', c.key + '   ' + JSON.stringify(c.from) + ' → ' + JSON.stringify(c.to));
+  }
+  const outputs = add(body, 'section');
+  add(outputs, 'h3', '文件与依据');
+  for (const path of n.paths) {
+    const line = add(outputs, 'div', null, 'line row');
+    add(line, 'span', path, 'mono');
+    const file = n.files?.find(f => f.path === path);
+    if (file) add(line, 'span', (file.before.hash?.slice(0,10) || '新建') + ' → ' +
+      (file.after?.hash?.slice(0,10) || '待登记'), 'mono muted');
+    add(line, 'span', artifacts[n.artifactStatus] || '声明目标', 'badge');
+  }
+  for (const e of n.evidence || []) {
+    const line = add(outputs, 'div', null, 'line row');
+    add(line, 'span', e.uri || e.id, 'mono');
+    if (e.hash) add(line, 'span', e.hash.slice(0, 12), 'mono muted');
+    add(line, 'span', '提案依据', 'badge');
+  }
+  if (!n.paths.length && !n.evidence?.length) add(outputs, 'p', '没有登记文件。', 'muted small');
+  const footer = add(body, 'section');
+  const actions = add(footer, 'div', null, 'line');
+  add(actions, 'p', '只读快照，浏览不会改动项目。', 'small muted');
+  if (n.status !== 'committed' || !/^d-\d+$/.test(n.id)) return;
+  const btn = add(actions, 'button', '查看改选影响', 'primary');
+  const note = add(footer, 'div', null, 'notice');
+  note.hidden = true;
+  btn.setAttribute('aria-expanded','false');
+  const affected = new Set([n.id]);
+  for (const id of affected) for (const other of nodes) {
+    if (other.status === 'committed' && other.dependsOn.includes(id)) affected.add(other.id);
+  }
+  add(note, 'strong', '可能需要重算 · ' + [...affected].join('、'));
+  add(note, 'p', '这里只显示导出范围内的依赖。完整影响和文件变动须在项目终端重新核对。以下命令只做预览。');
+  if (!data.demo) add(note, 'code', 'agent-beat revert --id ' + n.id + ' --fork', 'cmd');
+  else add(note, 'code', 'npm run demo:fork', 'cmd');
+  btn.onclick = () => {
+    note.hidden = !note.hidden;
+    btn.textContent = note.hidden ? '查看改选影响' : '收起影响';
+    btn.setAttribute('aria-expanded', String(!note.hidden));
+    if (!note.hidden) note.scrollIntoView({block:'nearest'});
+  };
+}
+function refresh(navigate = false) {
+  const keyword = $('search').value.trim().toLowerCase();
+  const file = $('filter').value;
+  const filtered = nodes.filter(n => (!file || n.paths.includes(file)) &&
+    [n.id,n.title,n.question,n.answer,origin(n),...n.options.map(o => o.label)].join(' ').toLowerCase().includes(keyword));
+  if (!filtered.some(n => n.id === selected)) selected = filtered[0]?.id;
+  $('count').textContent = filtered.length + ' / ' + nodes.length + ' 个节点';
+  const routes = $('routes');
+  routes.replaceChildren();
+  const levels = new Map();
+  for (const n of filtered) {
+    const parent = n.forkedFrom || n.dependsOn.at(-1);
+    const level = levels.has(parent) ? levels.get(parent) + 1 : 0;
+    levels.set(n.id, level);
+    const row = add(routes, 'div', null, 'node' + (n.id === selected ? ' active' : '') +
+      (n.status === 'superseded' ? ' past' : ''));
+    row.style.setProperty('--indent', (8 + Math.min(level, 4) * 15) + 'px');
+    const button = add(row, 'button');
+    button.setAttribute('aria-pressed', String(n.id === selected));
+    const line = add(button, 'span', null, 'line');
+    add(line, 'span', n.id, 'mono');
+    add(line, 'span', n.status === 'superseded' ? '原路线' : origin(n));
+    add(button, 'strong', title(n));
+    add(button, 'span', n.answer || statusText[n.status], 'small muted');
+    button.onclick = () => {
+      selected = n.id;
+      refresh(true);
+      for (const item of routes.querySelectorAll('button')) {
+        if (item.getAttribute('aria-pressed') === 'true') item.focus({preventScroll:true});
+      }
+    };
+  }
+  const activeRow = routes.querySelector('.active');
+  if (activeRow) {
+    const position = activeRow.getBoundingClientRect().top - routes.getBoundingClientRect().top;
+    if (position < 0 || position + activeRow.offsetHeight > routes.clientHeight) {
+      routes.scrollTop += position - (routes.clientHeight - activeRow.offsetHeight) / 2;
+    }
+  }
+  detail(byId.get(selected));
+  if (navigate && matchMedia('(max-width:740px)').matches) $('detail').scrollIntoView({block:'start'});
+}
+$('project').textContent = data.project;
+$('stamp').textContent = (data.demo ? '示例 · ' : '') + '只读快照  r' + data.revision;
+$('summary').textContent = nodes.filter(n => n.resolvedBy === 'policy').length + ' 次自动　/　' +
+  nodes.filter(n => n.resolvedBy === 'human').length + ' 次人工　/　' +
+  nodes.filter(n => n.forkedFrom).length + ' 次改选';
+for (const path of new Set(nodes.flatMap(n => n.paths))) add($('filter'), 'option', path).value = path;
+$('filter').addEventListener('change', () => refresh());
+$('search').addEventListener('input', () => refresh());
+refresh();
+</script>
+</body>
+</html>

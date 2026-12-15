@@ -1,0 +1,165 @@
+// Bind one declared write group to a decision. The actual writer is external.
+import { isDeepStrictEqual } from 'node:util';
+import { fail } from './errors.js';
+import { captureEvidence, checkDescriptor, verifyEvidence } from './evidence.js';
+import { newAuditId, nowIso } from './ids.js';
+import { mutateLedger } from './ledger.js';
+import { pathKey, relativePath } from './paths.js';
+import { evaluateGate } from './policy.js';
+import { normalizeEvidenceList } from './schema.js';
+import { currentImage, expectImage, gitState, readBlob } from './snapshots.js';
+import { OPERATION, sameImage } from './timeline.js';
+
+export const fileKey = path => pathKey(relativePath(path));
+export const hasOutputs = d => Boolean(d.chosen?.changes?.length && d.paths?.length);
+export const artifactFor = (ledger, id) => ledger.artifacts.find(a => a.decisionId === id && a.status !== 'aborted');
+
+export function assertLocalDecision(d) {
+  if (!d) fail('DECISION_NOT_FOUND', '找不到指定决定');
+  if (d.status !== 'committed' || d.importedVersion || !['human', 'policy'].includes(d.resolvedBy) ||
+      d.risk === 'critical' || ['destructive', 'ops', 'data'].includes(d.kind)) {
+    fail('NOT_REVERSIBLE', '仅支持本地可核验的已提交决定，历史导入、外部和破坏性操作除外', { id: d.id });
+  }
+}
+
+function assertEligible(ledger, d) {
+  assertLocalDecision(d);
+  if (!hasOutputs(d)) fail('ARTIFACT_NOT_REQUIRED', '维持现状或未指定文件的选择没有产物目标');
+  const targets = new Set(d.paths.map(fileKey));
+  const newer = ledger.decisions.find(other => other.status === 'committed' && other.commitRevision > d.commitRevision &&
+    other.paths?.some(p => targets.has(fileKey(p))));
+  if (newer || ledger.facts.some(f => f.sourceDecision === d.id && f.status !== 'active')) {
+    fail('DEPENDENCY_CHANGED', '更新的决策已经影响同一目标', { decisionId: newer?.id });
+  }
+  const verdict = evaluateGate({ ledger, scopeId: d.scopeId, tool: 'write', paths: d.paths });
+  if (!verdict.allowed && !(verdict.code === 'ARTIFACT_REQUIRED' && verdict.decisionIds.includes(d.id))) {
+    fail(verdict.code, verdict.message, { decisionIds: verdict.decisionIds });
+  }
+}
+
+export async function verifyInputs(root, decision, files = []) {
+  const source = uri => {
+    const file = files.find(f => fileKey(f.path) === fileKey(uri));
+    if (file && !file.before.existed) fail('EVIDENCE_STALE', '原始依据不在写前版本中');
+    if (file) return readBlob(root, file.before);
+  };
+  return verifyEvidence(root, decision, source);
+}
+
+export async function checkPrepared(root, ledger, artifact) {
+  const d = ledger.decisions.find(d => d.id === artifact.decisionId);
+  assertEligible(ledger, d);
+  await verifyEvidence(root, d);
+  for (const { path, before } of artifact.files) {
+    await readBlob(root, before);
+    await expectImage(root, path, before);
+  }
+  const git = await gitState(root, artifact.files);
+  if (!isDeepStrictEqual(git, artifact.gitBefore)) fail('GIT_CHANGED', '写前登记后暂存区已改变');
+}
+
+async function prepare(root, ledger, d, operationId, checks) {
+  assertEligible(ledger, d);
+  if (artifactFor(ledger, d.id)) fail('ARTIFACT_CONFLICT', '该决定已有文件操作，不能重置写前版本');
+  const paths = new Set(d.paths.map(fileKey));
+  for (const spec of checks) {
+    if (!paths.has(fileKey(checkDescriptor(spec)))) fail('INVALID_INPUT', '产物检查必须在本次目标范围内');
+  }
+  await verifyEvidence(root, d);
+  const files = [];
+  for (const path of d.paths) {
+    const before = await currentImage(root, path, { save: true });
+    const prior = ledger.artifacts.filter(a => a.status === 'recorded').flatMap(a => a.files)
+      .findLast(f => fileKey(f.path) === fileKey(path));
+    if (prior && !sameImage(prior.after, before)) {
+      fail('ARTIFACT_DRIFT', '目标与上一版登记内容不连续，保留现有文件', { path });
+    }
+    files.push({ path, before, after: null });
+  }
+  const artifact = {
+    id: operationId, projectId: ledger.project.id, decisionId: d.id, scopeId: d.scopeId,
+    status: 'prepared', preparedAt: nowIso(), preparedRevision: ledger.revision + 1,
+    files, gitBefore: await gitState(root, files), checks, results: [],
+  };
+  await verifyInputs(root, d, files);
+  for (const f of files) await expectImage(root, f.path, f.before);
+  ledger.artifacts.push(artifact);
+  return artifact;
+}
+
+async function record(root, d, artifact, revision) {
+  const { files, checks } = artifact;
+  await verifyInputs(root, d, files);
+  for (const f of files) {
+    await readBlob(root, f.before);
+    f.after = await currentImage(root, f.path, { save: true });
+    if (!f.after.existed) fail('ARTIFACT_MISSING', '缺少写后目标，不接受删除', { path: f.path });
+  }
+  if (files.every(f => sameImage(f.before, f.after))) fail('NO_ARTIFACT_CHANGE', '尚未观察到文件变化');
+  for (const spec of checks) {
+    try {
+      const [result] = await captureEvidence(root, [spec], []);
+      artifact.results.push(result);
+    } catch (error) {
+      if (error.code !== 'EVIDENCE_STALE') throw error;
+      // A failing output must still be recoverable.
+      artifact.results.push({ id: spec.id, failed: true, code: error.code });
+    }
+  }
+  for (const f of files) await expectImage(root, f.path, f.after);
+  Object.assign(artifact, { status: 'recorded', recordedAt: nowIso(), recordedRevision: revision });
+}
+
+export async function artifactOperation(root, { id, operationId, phase, checks, expectedRevision } = {}) {
+  if (typeof operationId !== 'string' || !OPERATION.test(operationId) || !id ||
+      !['prepare', 'record', 'abort'].includes(phase) || (phase !== 'prepare' && checks !== undefined)) {
+    fail('INVALID_INPUT', '需要决策编号、操作编号和 prepare / record / abort。仅 prepare 可传检查项');
+  }
+  const specs = normalizeEvidenceList(checks);
+  if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
+    fail('INVALID_INPUT', 'expectedRevision 必须是非负安全整数');
+  }
+  const { ledger, result } = await mutateLedger(root, async draft => {
+    let artifact = draft.artifacts.find(a => a.id === operationId);
+    const d = draft.decisions.find(row => row.id === id);
+    if (artifact && (artifact.decisionId !== id || (phase === 'prepare' && !isDeepStrictEqual(specs, artifact.checks)))) {
+      fail('INVALID_INPUT', '操作编号已经绑定其他决定或检查条件');
+    }
+    if (artifact && (phase === 'prepare' || (phase === 'record' && artifact.recordedRevision) ||
+        (phase === 'abort' && artifact.status === 'aborted'))) return { artifact, replay: true };
+    if (expectedRevision !== undefined && expectedRevision !== draft.revision) {
+      fail('REVISION_CONFLICT', '产物操作的账本版本不一致', { expectedRevision, actualRevision: draft.revision });
+    }
+    if (phase === 'prepare') {
+      artifact = await prepare(root, draft, d, operationId, specs);
+    } else {
+      if (artifact?.status !== 'prepared') fail('ARTIFACT_REQUIRED', '当前操作缺少有效的写前快照');
+      if (phase === 'abort') {
+        for (const f of artifact.files) await expectImage(root, f.path, f.before);
+        artifact.status = 'aborted';
+      } else {
+        await record(root, d, artifact, draft.revision + 1);
+      }
+    }
+    draft.audit.push({ id: newAuditId(draft.audit), action: 'artifact-' + phase, target: id,
+      reason: operationId, at: nowIso(), actor: { host: 'cli', agentId: null } });
+    return { artifact, replay: false };
+  });
+  return { ...result, revision: ledger.revision };
+}
+
+export async function verifyOutputs(root, d, artifact) {
+  if (!artifact && (!hasOutputs(d) || d.status !== 'committed')) {
+    return { evidence: await verifyEvidence(root, d), outputs: null };
+  }
+  if (artifact?.status !== 'recorded') fail('ARTIFACT_REQUIRED', '没有可验证的当前产物');
+  for (const f of artifact.files) {
+    await readBlob(root, f.before);
+    await readBlob(root, f.after);
+    await expectImage(root, f.path, f.after);
+  }
+  const evidence = await verifyInputs(root, d, artifact.files);
+  if (artifact.results.some(r => r.failed)) fail('CHECK_FAILED', '产物未通过写前约定的检查', { results: artifact.results });
+  const checks = artifact.results.length ? await verifyEvidence(root, { evidence: artifact.results, options: [] }) : [];
+  return { evidence, outputs: { operationId: artifact.id, files: artifact.files, checks, verified: true } };
+}

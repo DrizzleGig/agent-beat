@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "revision": 3,
+  "project": {
+    "id": "proj_3db4cc3fd085530c",
+    "name": "Legacy v1",
+    "root": "/fixture/agent-beat-legacy",
+    "domain": "code",
+    "createdAt": "2026-12-14T00:00:00.000Z",
+    "updatedAt": "2026-12-14T08:32:48.606Z"
+  },
+  "settings": {
+    "policy": "balanced",
+    "protectedGlobs": [
+      "**/*"
+    ],
+    "maxQuestionsPerTask": 5,
+    "allowFreeText": true,
+    "failOpen": true
+  },
+  "scopes": [
+    {
+      "id": "default",
+      "title": "Default",
+      "status": "active",
+      "createdAt": "2026-12-14T00:00:00.000Z"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "d-0001",
+      "scopeId": "default",
+      "title": "Public API",
+      "question": "Migrate to v2?",
+      "kind": "api",
+      "risk": "high",
+      "action": "gate",
+      "status": "committed",
+      "options": [
+        {
+          "id": "a",
+          "label": "Upgrade",
+          "action": "Migrate",
+          "costs": [],
+          "outcomes": [],
+          "informationGain": [],
+          "risks": [],
+          "changes": [
+            {
+              "entity": "repo.api",
+              "key": "version",
+              "from": "v1",
+              "to": "v2",
+              "evidenceId": null
+            }
+          ],
+          "obligations": [],
+          "statusQuo": false,
+          "noChangeReason": null,
+          "recommended": false
+        },
+        {
+          "id": "b",
+          "label": "Wait",
+          "action": "Wait",
+          "costs": [],
+          "outcomes": [],
+          "informationGain": [],
+          "risks": [],
+          "changes": [],
+          "obligations": [],
+          "statusQuo": true,
+          "noChangeReason": "Keep v1",
+          "recommended": false
+        }
+      ],
+      "chosen": {
+        "optionId": "a",
+        "label": "Upgrade",
+        "source": "proposed",
+        "customText": null,
+        "changes": [
+          {
+            "entity": "repo.api",
+            "key": "version",
+            "from": "v1",
+            "to": "v2",
+            "evidenceId": null
+          }
+        ],
+        "at": "2026-12-14T08:32:48.605Z"
+      },
+      "evidence": [],
+      "requestId": "q-0001",
+      "actor": {
+        "host": "cli",
+        "agentId": null,
+        "origin": "imported"
+      },
+      "createdAt": "2026-12-14T08:32:48.543Z",
+      "askedAt": "2026-12-14T08:32:48.581Z",
+      "committedAt": "2026-12-14T08:32:48.606Z"
+    }
+  ],
+  "facts": [
+    {
+      "id": "f-0001",
+      "entity": "repo.api",
+      "key": "version",
+      "value": "v2",
+      "sourceDecision": "d-0001",
+      "evidenceId": null,
+      "status": "active",
+      "updatedAt": "2026-12-14T08:32:48.606Z"
+    }
+  ],
+  "obligations": [],
+  "artifacts": [],
+  "requests": [
+    {
+      "id": "q-0001",
+      "decisionId": "d-0001",
+      "origin": "imported",
+      "host": "cli",
+      "actorId": null,
+      "prompt": "Migrate to v2?",
+      "answer": "a",
+      "at": "2026-12-14T08:32:48.606Z"
+    }
+  ],
+  "transactions": [],
+  "audit": [
+    {
+      "id": "au-0001",
+      "at": "2026-12-14T00:00:00.000Z",
+      "actor": {
+        "host": "cli",
+        "agentId": null
+      },
+      "action": "init",
+      "target": "proj_3db4cc3fd085530c",
+      "reason": null
+    },
+    {
+      "id": "au-0002",
+      "at": "2026-12-14T08:32:48.543Z",
+      "actor": {
+        "host": "cli",
+        "agentId": null,
+        "origin": "author"
+      },
+      "action": "plan",
+      "target": "d-0001",
+      "reason": null
+    },
+    {
+      "id": "au-0003",
+      "at": "2026-12-14T08:32:48.581Z",
+      "actor": {
+        "host": "cli",
+        "agentId": null,
+        "origin": "author"
+      },
+      "action": "ask",
+      "target": "d-0001",
+      "reason": null
+    },
+    {
+      "id": "au-0004",
+      "at": "2026-12-14T08:32:48.606Z",
+      "actor": {
+        "host": "cli",
+        "agentId": null
+      },
+      "action": "commit",
+      "target": "d-0001",
+      "reason": null
+    }
+  ],
+  "integrity": {
+    "algorithm": "sha256",
+    "ledgerHash": "687f5532306a68f0487e433950bad1f64d5f70d16724e53073996bb458e5c98e"
+  }
+}

@@ -1,27 +1,92 @@
 {
   "name": "agent-beat",
   "version": "0.1.0-alpha.0",
-  "description": "Human decision checkpoints for AI agents: a local decision ledger, gate, and safe rollback.",
+  "description": "Local decision history, human review and risk-based checks for AI agents.",
+  "author": "DrizzleGig",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DrizzleGig/agent-beat.git"
+  },
+  "homepage": "https://github.com/DrizzleGig/agent-beat#readme",
+  "bugs": {
+    "url": "https://github.com/DrizzleGig/agent-beat/issues"
+  },
   "type": "module",
+  "dsh": {
+    "bundle": {
+      "patch": "./dsh/cordis.patch.yml"
+    }
+  },
   "bin": {
-    "agent-beat": "./bin/agent-beat.js"
+    "agent-beat": "./bin/agent-beat.js",
+    "agent-beat-mcp": "./bin/agent-beat-mcp.js",
+    "agent-beat-panel": "./bin/agent-beat-panel.js",
+    "agent-beat-claude-hook": "./bin/agent-beat-claude-hook.js",
+    "agent-beat-codex-hook": "./bin/agent-beat-codex-hook.js"
   },
   "exports": {
     ".": "./src/core/index.js",
-    "./cli": "./src/cli/main.js"
+    "./cli": "./src/cli/main.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./conversation": "./src/hosts/conversation-rollback.js",
+    "./conversation-probes": "./src/hosts/conversation-probes.js",
+    "./paired-rollback": "./src/hosts/paired-rollback.js",
+    "./paired-rollback-journal": "./src/hosts/paired-rollback-journal.js",
+    "./paired-rollback-cli": "./src/hosts/paired-rollback-cli.js",
+    "./session-evidence": "./src/hosts/session-evidence.js",
+    "./dsh": "./src/hosts/dsh/index.js",
+    "./dsh/locale/*.json": "./src/hosts/dsh/locale/*.json",
+    "./dsh/icon": "./src/hosts/dsh/icon.svg"
   },
   "files": [
     "bin",
     "src",
+    "skills",
+    "dsh",
+    "locale",
+    "icon.svg",
     "docs",
+    "!docs/DSH-handoff-*.md",
     "examples",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/core/schema.js && node --check src/core/ledger.js && node --check src/core/lock.js && node --check src/core/policy.js && node --check src/core/decisions.js && node --check src/cli/main.js && node --check bin/agent-beat.js",
-    "demo": "node bin/agent-beat.js --help"
+    "check": "node scripts/check.js",
+    "git-metadata:check": "node scripts/git-metadata-guard.js check",
+    "git-metadata:snapshot": "node scripts/git-metadata-guard.js snapshot",
+    "git-metadata:repair": "node scripts/git-metadata-guard.js repair",
+    "demo": "node examples/review-demo.js",
+    "demo:auto": "node examples/review-demo.js --auto",
+    "demo:fork": "node examples/fork-demo.js",
+    "verify:package": "node scripts/verify-package.js",
+    "release:check": "node scripts/release-check.js",
+    "verify:panel-ui": "node scripts/verify-panel-ui.js",
+    "verify:panel-ui-writes": "node scripts/verify-panel-ui-writes.js",
+    "setup:dsh-test-profiles": "node scripts/setup-dsh-test-profiles.js",
+    "verify:dsh-host": "node scripts/verify-dsh-host.js",
+    "verify:dsh-guard": "node scripts/verify-dsh-guard.js",
+    "verify:dsh-mcp-skill": "node scripts/verify-dsh-mcp-skill.js",
+    "verify:dsh-fork": "node scripts/verify-dsh-fork.js",
+    "verify:dsh-flow": "node scripts/verify-dsh-flow.js",
+    "verify:dsh-question": "node scripts/verify-dsh-question.js",
+    "verify:dsh-web-question": "node scripts/verify-dsh-web-question.js",
+    "verify:dsh-web-branch": "node scripts/verify-dsh-web-branch.js",
+    "verify:dsh-apply-patch": "node scripts/verify-dsh-apply-patch.js",
+    "verify:dsh-path-safety": "node scripts/verify-dsh-path-safety.js",
+    "verify:dsh-patch-parser": "node scripts/verify-dsh-patch-parser.js",
+    "verify:dsh-strict-shell": "node scripts/verify-dsh-strict-shell.js",
+    "verify:claude-host": "node scripts/verify-claude-host.js",
+    "verify:claude-conversation": "node scripts/verify-claude-conversation.js",
+    "verify:codex-conversation": "node scripts/verify-codex-conversation.js",
+    "verify:claude-paired": "node scripts/verify-claude-paired-rollback.js",
+    "verify:codex-paired": "node scripts/verify-codex-paired-rollback.js",
+    "verify:opencode-paired": "node scripts/verify-opencode-paired-rollback.js",
+    "verify:codex-config": "node scripts/verify-codex-config.js",
+    "verify:codex-hook": "node scripts/verify-codex-hook.js"
   },
   "keywords": [
     "agent",
@@ -32,8 +97,14 @@
     "mcp",
     "skill"
   ],
-  "license": "MIT",
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0"
   }
 }

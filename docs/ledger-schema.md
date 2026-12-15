@@ -1,4 +1,6 @@
-# Ledger schema v1
+# Ledger schema v3
+
+See [ADR 0004](adr/0004-decision-receipts.md) for the original receipt model and [ADR 0005](adr/0005-recoverable-forks.md) for v1/v2 compatibility, exact archives and the new file history.
 
 ## File
 
@@ -12,7 +14,7 @@
 
 ```jsonc
 {
-  "schemaVersion": 1,
+  "schemaVersion": 3,
   "revision": 0,
   "project": {
     "id": "proj_...",
@@ -36,6 +38,7 @@
   "obligations": [],
   "artifacts": [],
   "requests": [],
+  "delegations": [],
   "transactions": [],
   "audit": [],
   "integrity": { "algorithm": "sha256", "ledgerHash": "..." }
@@ -55,10 +58,15 @@
   "action": "auto|log|ask|gate",
   "status": "proposed|asked|answered|committed|superseded|cancelled",
   "options": [],
+  "recommendedOptionId": null,
+  "draft": null,
+  "resolvedBy": null,
+  "paths": [],
+  "dependsOn": [],
   "chosen": null,
   "evidence": [],
   "requestId": null,
-  "actor": { "host": "cli", "agentId": null, "origin": "author" },
+  "actor": { "host": "core", "agentId": null, "origin": "proposal" },
   "createdAt": "...",
   "askedAt": null,
   "committedAt": null
@@ -81,7 +89,8 @@
   ],
   "statusQuo": false,
   "noChangeReason": null,
-  "recommended": false
+  "recommended": false,
+  "recommendationReason": null
 }
 ```
 
@@ -97,6 +106,7 @@
   "entity": "repo.dependency",
   "key": "db-driver",
   "value": "v5",
+  "previousFactId": null,
   "sourceDecision": "d-0001",
   "evidenceId": "e-1",
   "status": "active|superseded",
@@ -104,7 +114,14 @@
 }
 ```
 
-Facts are written only from the chosen option of a committed decision. An existing active fact with the same `entity/key` must match the option's `from`; otherwise the commit fails with `STALE_FACT`.
+Each change appends a row and marks the preceding row superseded. The prior value, type and source remain available. Facts are written only from the chosen option of a committed decision. An existing active fact with the same `entity/key` must match the option's `from`. A mismatch fails with `STALE_FACT`. After a revert, the next fact points to the restored predecessor. The retired facts keep their original links.
+
+## Forks, snapshots and transactions
+
+- `dependsOn` captures prerequisites. `commitRevision` locates each new commitment. `forkedFrom` points to the old decision, independent of data dependencies. `revertedBy` points to the transaction that retired the node.
+- Each `artifacts` group binds a unique operation ID, project, scope, decision, prepared revision and exact target list. A file image contains `existed`, `hash`, `size` and `mode`. The SHA-256 names raw bytes in `snapshots/`. Missing originals have a null hash. `checks` and `results` distinguish a requested assertion from its measured result.
+- `prepared` reserves the original images. `recorded` captures the observed version, including failed checks. `aborted` closes an unchanged preparation. `reverted` retains historical images. Run `verify` for current validity.
+- `transactions` contains committed revert receipts. Each receipt records the affected decisions in reverse order, revision, plan hash, fork ID, fact changes and waived obligations. The confirming channel is `confirmedBy=local-terminal` (CLI) or `local-panel` (loopback panel after previewed hash/revision and typed confirmation). `rollback.json` separately coordinates in-progress replacements. Ordinary access waits for explicit recovery.
 
 ## Obligation
 
@@ -119,20 +136,13 @@ Facts are written only from the chosen option of a committed decision. An existi
 }
 ```
 
-## Request
+## Request and delegation
 
-```jsonc
-{
-  "id": "q-0001",
-  "decisionId": "d-0001",
-  "origin": "author|model-relayed|imported",
-  "host": "cli|dsh|claude|codex|gemini|doubao",
-  "actorId": null,
-  "prompt": "...",
-  "answer": "a",
-  "at": "..."
-}
-```
+- `next` reserves a request bound to the project, scope, decision, context, ordered choices, paths, evidence, draft, revision and expiry. Display is acknowledged separately. The default lifetime is 15 minutes.
+- A suggestion or custom answer leaves the decision `answered`, with the original text and proposed changes under `draft`. The draft origin and change origin are independent.
+- A human consumption has `status=consumed`, `confirmedBy=local-terminal` or `local-panel`, a display timestamp and a consumption timestamp. The origin remains `model-relayed` if the reviewer accepts a relayed draft.
+- A policy consumption records the same request/decision link and an active `delegationId`, with `origin=policy` and no fabricated display or human confirmation. Grants record the authorised scope, file set, kind, entity/key, issuance, expiry and revocation. Remaining uses are derived from consumed requests.
+- `legacy` records preserve historical declarations. They provide no new authority. Superseded, expired, cancelled and earlier answered requests remain visible through `show --json`.
 
 ## Audit
 
@@ -141,7 +151,7 @@ Facts are written only from the chosen option of a committed decision. An existi
   "id": "au-0001",
   "at": "...",
   "actor": { "host": "cli", "agentId": null },
-  "action": "init|plan|ask|decide|commit|gate|verify|revert|waive|supersede",
+  "action": "init|migrate|plan|request|ask|redisplay|draft|commit|cancel|expired|superseded|grant|revoke|auto-choice",
   "target": "d-0001",
   "reason": null
 }

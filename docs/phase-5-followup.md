@@ -1,0 +1,90 @@
+# Phase 5 接手跟进报告：小修复、小重构与外部终止覆盖
+
+日期：2026-12-15。真实账号、真实模型、真人确认继续后置；本轮不提交、不推送、不打 tag，只动 `D:\Agent\agent-beat`。
+
+## 接手基线
+
+- `npm run git-metadata:check`：`ok:true`、`missing:[]`；HEAD `9cc84b1`。
+- `npm test`：**255/255**；`npm run check`：**134 个 JavaScript 文件**（仅语法检查）。
+- `git status --short`：**20 modified + 89 untracked 条目（默认折叠显示）、0 staged**；全部未提交。接手前的现场未做任何 reset/clean/覆盖。
+
+## 1. 代码审查小修复（F7–F10，含 F3）
+
+- **F7 legacy journal 兼容**：`paired-rollback-journal.js` 的 `validateRecord` 对 schemaVersion 1 的旧记录补默认值 `surface:null`、`hostVersion:null`、`adopted:false` 后再做严格字段校验；未知字段或缺少其他核心字段仍判 `PAIRED_ROLLBACK_JOURNAL_CORRUPT`。这样 Phase 4C/4D 写过的日志不会升级即损坏，新写入的记录仍带完整字段。
+- **F8 读取无副作用**：journal 读取路径不再调用 `ensureJournalDir`；目录缺失时直接返回空日志，不创建 `.agent-beat/host`。只有写路径调用 `ensurePrivateDirectory(..., {create:true})`。回归测试断言 `readPairedRollbacks`/`getPairedRollback` 前后 host 目录都不存在。
+- **F9 Claude 会话证据严格化**：`verifyClaudeSessionFile` 现在要求 basename 精确等于 `<sessionId>.jsonl`（不再接受 `xabc.jsonl` 之类后缀命中）、文件非空、每个非空行是 JSON 对象、且至少一条记录的 `sessionId` 与参数一致；空文件、坏 JSON、错误 sessionId 都返回 `SESSION_EVIDENCE_INVALID`。真实 Claude Code 2.1.327 + mock 端点的 paired e2e（含成功、丢失结果、自终止、父进程外部终止四个 fixture）在新校验下仍为 42/42 全 true。
+- **F10 hostVersion 统一校验**：`getConversationSurfaceSupport` 对所有宿主解析并校验 `hostVersion`，不再只对带 `versionGates` 的宿主生效；Claude 等非门控宿主传 `not-a-version` 现在也抛 `INVALID_INPUT`，合法值仍规范化回显（如 `Claude Code 2.1.327` → `2.1.327`）。
+- **F3 模式白名单去重**：journal 的 mode/strategy 校验改为从 `CONVERSATION_ROLLBACK_MODES` 派生，不再和维护在 `conversation-rollback.js` 的枚举分开硬编码。
+
+新增/扩展测试：`test/paired-rollback.test.js`（legacy journal + 只读无副作用，1 项）、`test/session-evidence.test.js`（精确文件名与反例）、`test/conversation-rollback.test.js`（非门控宿主 hostVersion 校验）。全量由 255 增至 **256 项**。
+
+## 2. 小重构（F1/F2/F4）
+
+- **F1 私有 JSON store**：新增 `src/hosts/private-json-store.js`，统一目录链检查/创建、root 边界判断、符号链接/联接点拒绝、只读不建目录、临时文件 + fsync + lock.assertOwned 后 rename 与临时文件清理。`dsh/anchors.js`、`dsh/branches.js`、`paired-rollback-journal.js` 改用它；读取路径保留各自 `DSH_ANCHOR_CORRUPT` / `DSH_BRANCH_CORRUPT` / `UNSAFE_PATH` 错误码，写入路径保持 `UNSAFE_PATH`。读路径不会创建状态目录。
+- **F2 配对文件回退 helper**：`paired-rollback.js` 新增并导出 `commitPairedFileRevert`，合并 `beginPairedRollback` → `reviewRevert` → 失败标记 → `markPairedRollbackFiles` 的重复流程；`executePairedRollbackSimulation` 与 `executePairedRollbackCli` 共用它，对话步骤仍是各自负责（模拟 vs 真实 CLI）。
+- **F4 host error helpers**：新增 `src/hosts/host-errors.js`，共享 `safeCode` / `reasonText` / `normalizedScope`；Claude、Codex、DSH 适配器改为引用；`claude.js`/`codex.js` 原有 re-export 保留，hook bin 不受影响。
+
+未在本轮做的审查项：F5（入口 `--root` 解析）、F6（视图投影）、F11（大函数拆分）、F12 的其余历史文档漂移、F13/F14。
+
+## 3. 功能：Codex / OpenCode 外部父进程终止后的 adopt 覆盖
+
+此前只有 Claude paired e2e 有“父进程按 PID 外部终止子进程 → journal 保持 `conversation-pending` → 外部 child 证据 → adopt → completed”的第四 fixture。本轮在下列两份脚本中补齐同一场景（复用 `scripts/verify-paired-crash-child.js` 的 `AGENT_BEAT_PAIRED_CRASH_MODE=external`）：
+
+- `scripts/verify-codex-paired-rollback.js`：第四 fixture 用真实 Codex CLI 建立 source thread → 子进程执行真实 `codex exec fork` 并写盘捕获输出后打印 `READY_FOR_EXTERNAL_KILL` → 父进程 `child.kill()`（本机 `SIGTERM`）→ 读取 pending journal、从捕获输出解析真实 child、用 `verifyCodexSessionFile({codexHome, sessionId, parentSessionId})` 校验 `session_meta` 与 `forked_from_id` → adopt → 复核 ledger revision/source 文件不变、resume 返回 `already:true`。新增 **11 项 `externalKillChecks`**。
+- `scripts/verify-opencode-paired-rollback.js`：第四 fixture 同样以真实 OpenCode CLI fork、捕获输出、父进程终止后 adopt；child 证据使用 `opencode export <child>` + `verifyOpenCodeSessionExport`，并核对 source 导出前后一致。新增 **11 项 `externalKillChecks`**。
+
+本机实测（均为真实 CLI + 本地 mock 模型端点，隔离 HOME/config，无真实账号/模型/真人）：
+
+| 宿主 / CLI 版本 | 成功 | 结果丢失 adopt | 自终止 SIGKILL crash | 父进程外部终止 adopt | 合计 |
+|---|---:|---:|---:|---:|---:|
+| Claude Code 2.1.327 | 14 | 8 | 9 | 11 | **42/42 true** |
+| Codex CLI 0.177.4 | 15 | 8 | 9 | 11 | **43/43 true** |
+| OpenCode 1.19.6 | 17 | 7 | 8 | 11 | **43/43 true** |
+
+边界：`child.kill()` 是父进程对子进程的终止，不是系统断电/重启或运维级 OS PID 强杀；仍未做 POSIX 验证；Claude `parentLinked` 仍为 `null`（其格式无稳定父字段）；OpenCode 仍只验证 CLI `fork-latest`，不是 `/undo`/交互 Revert；Codex/OpenCode 仍不覆盖任意早期锚点回退。
+
+## 4. 验证
+
+- `npm test`：**256/256**（Node 24.22.1）
+- `npm run check`：**136 个 JavaScript 文件**
+- `npm pack --dry-run --ignore-scripts --json`：**114 文件**；`node scripts/verify-package.js`：`ok:true`、`packageFiles:114`、`dshEntryLoadable:true`
+- `npm run git-metadata:check`：`ok:true`；`git diff --check`：通过
+- `node scripts/verify-claude-paired-rollback.js`（CLAUDE_BIN，mock Anthropic）：42 项全 true
+- `node scripts/verify-codex-paired-rollback.js`（CODEX_BIN，mock Responses）：43 项全 true
+- `node scripts/verify-opencode-paired-rollback.js`（OPENCODE_BIN，mock chat-completions）：43 项全 true
+
+## 5. 仍未完成 / 不声称完成
+
+- 真实账号、真实模型、真人确认；真实 API 调用。
+- Antigravity、Kiro 真实适配器；Gemini 真实 e2e（仅 help/version 探测，无 fork/rewind 实测）；Gemini/Cline/Roo 等仍为文档矩阵 + 模拟。
+- Claude UI `fork-at-anchor`（VS Code per-message fork）、交互 `/rewind`；OpenCode `/undo`/交互 Revert；任何 UI 级验证。
+- Codex/OpenCode 现已有父进程外部终止 e2e，但无断电、POSIX、运维级强杀；真实锁故障注入未新增。
+- Claude `parentLinked`；版本自动探测结果自动注入 plan；除 Kiro IDE 外其他版本 gate；F5/F6/F11 等剩余维护项；DSH 的 `branch-action` 尚未并入通用 paired 层。
+- 本轮全部改动仍未提交、未推送。接手时 `git status --short` 为 20 modified + 89 untracked 折叠条目；完成后为 20 modified + 90 untracked（新增 `docs/phase-5-followup.md` 单独显示；两个新 src 文件位于已折叠的未跟踪 `src/hosts/` 内），0 staged，HEAD 仍为 `9cc84b1`。
+
+## 6. 第二轮追加（同日）：F5/F6 与 hostProbe 注入 plan
+
+- **F5 入口 `--root` 解析**：新增 `src/cli/root-option.js`，MCP `src/mcp/main.js` 与面板 `src/panel/main.js` 共用 `consumeRootOption`；保留 MCP 支持 `--` 而面板只支持 `--scope` 的既有语义。新增 `test/root-option.test.js` 1 项覆盖两种入口、重复/空 root、help 与 `--` 差异。
+- **F6 视图投影**：新增 `src/core/views.js`，导出 `changeView` / `draftView` / `autoView`，MCP `service.js` 与面板 `state.js` 共用。投影继续是精确字段白名单（不 spread 输入；`paths` 复制），新增 `test/views.test.js` 1 项验证 secret 字段不泄漏与数组复制。
+- **功能：`hostProbe` 注入 plan**：`getConversationSurfaceSupport` / `planConversationRollback` / `simulateConversationRollback` 现在接受可选 `hostProbe` 对象（即 `scripts/conversation-host-probes.js` 产出的 `{ host, surface, version, ... }` 形状）。未显式给 `hostVersion` 时，匹配 host 且 surface 兼容的 probe 版本会被解析并注入计划（例如 Kiro IDE `1.4.214` 自动走 continue-brief + `HOST_VERSION_BELOW_MINIMUM`）；显式 `hostVersion` 优先；host/surface 不匹配抛 `INVALID_INPUT` fail closed；probe 的 `version:null` 不猜测版本。结果新增 `hostVersionSource`（`hostVersion` / `hostProbe` / `null`）。`hostProbe` 透传 `planPairedRollback`、`executePairedRollbackSimulation`、`executePairedRollbackCli` 与模拟对话步骤；解析后的 `hostVersion` 写入 paired journal，resume 继续使用记录中的版本。
+- 这是纯数据注入：规划本身不启动子进程、不登录；调用方仍需先自行探测（仓库脚本 `node scripts/conversation-host-probes.js` 或提供同形状对象）。新增 2 项测试（conversation-rollback、paired-rollback）。
+- **第二轮最终验证**：`npm test` **260/260**；`npm run check` **140 JS**；`npm pack --dry-run --ignore-scripts --json` **116 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:116`、`dshEntryLoadable:true`；`npm run git-metadata:check`、`git diff --check` 通过；三宿主 paired e2e 复跑均 `ok:true`（Claude 42、Codex 43、OpenCode 43 项 checks，仍为真实 CLI + mock 模型）。`git status --short` 为 **20 modified + 94 untracked、0 staged**（新增 `src/cli/root-option.js`、`src/core/views.js`、`test/root-option.test.js`、`test/views.test.js`），HEAD `9cc84b1`，仍未提交/未推送。
+
+## 7. 第三轮追加（同日）：`paired` CLI 检查与显式 adopt
+
+- 新增 `agent-beat paired [--id <rollbackId>] [--json]` 只读日志查看；新增 `agent-beat paired --adopt --id <rollbackId> --child <childSessionId> [--json]` 显式恢复入口，调用既有 `adoptPairedRollbackConversation`，不会重跑文件回退/宿主对话，也不改 ledger revision；同 child 幂等、不同 child 状态冲突、child==source 由 journal 拒绝。
+- CLI 参数解析增加 `paired` 的 `id/adopt/child` 标志与布尔 `adopt`；`--child` 未配合 `--adopt`、缺少 `--id`/`--child` 返回 `INVALID_INPUT`（退出码 5），未知 rollback id 返回 `PAIRED_ROLLBACK_NOT_FOUND`（退出码 3）。新增 `test/paired-cli-command.test.js` 1 项。
+- **第三轮验证**：`npm test` **261/261**（新增 1 项 CLI 测试）；`npm run check` **141 JS**；`npm pack --dry-run` **116 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:116`、`dshEntryLoadable:true`；`git-metadata:check`、`git diff --check` 通过；`git status --short` 为 **20 modified + 95 untracked、0 staged**（新增 `test/paired-cli-command.test.js`），HEAD `9cc84b1`。三宿主 paired e2e 上一轮已复跑全 true（本轮只改 CLI 包装与文档，未改执行路径）。
+
+## 8. 第四轮追加（同日）：conversation-probes 进入可发布包
+
+- 将 `scripts/conversation-host-probes.js` 的宿主探测解析与 `probeLocalConversationHosts` 迁入 [conversation-probes.js](src/hosts/conversation-probes.js)，并新增 package export `./conversation-probes`；脚本保留为薄包装并 re-export 全部解析器，兼容仓库内旧命令和现有测试。
+- `test/conversation-probes.test.js` 增加 1 项：确认脚本包装与 package 源模块导出同一函数；`test/package.test.js` 断言 manifest 暴露 `./conversation-probes`。探测仍只读取本地 `--version`/`--help`，不登录、不调用模型、不读凭据。
+- **第四轮验证**：`npm test` **262/262**；`npm run check` **142 JS**；`npm pack --dry-run` **117 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:117`、`dshEntryLoadable:true`；`git-metadata:check`、`git diff --check` 通过；脚本包装以不存在 CLI 路径运行返回 `ok:true`（5 unavailable），说明入口兼容。`git status --short` 仍为 **20 modified + 95 untracked、0 staged**（新源文件位于已折叠的未跟踪 `src/hosts/` 内），HEAD `9cc84b1`，仍未提交/未推送。
+
+## 9. 第五轮追加（同日）：GitHub/npm 发布前就绪
+
+- 新增 `scripts/release-check.js` 与 `npm run release:check -- [--json]`：离线只读审计 package 元数据（name/version/license/repository/files/engines 等）、git HEAD/分支、工作树修改/未跟踪/暂存数量、remote 配置；**不 commit、不 push、不 tag、不 publish、不联网、不读凭据**。新增 `test/release-check.test.js` 1 项验证干净/脏工作树、remote、repository、files、private 等分支。
+- 新增 `docs/release-checklist.md`：记录发布前阻断项与获得用户明确授权后的建议顺序（补 repository → commit → remote/push → tag → npm publish）。当前审计结果 **NOT READY**，阻断项：`MISSING_REPOSITORY`、`WORKTREE_NOT_CLEAN`（20 changed + 182 untracked with `-uall`）、`NO_GIT_REMOTE`；警告：`PRERELEASE_USE_DIST_TAG`、`MISSING_HOMEPAGE/BUGS/AUTHOR`。
+- 已通过 `npm view agent-beat version dist-tags --json` 读取公开占位包信息：`0.0.1` 为当前 `latest`；本仓库 `0.1.0-alpha.0` 是 prerelease，建议 `npm publish --tag alpha` 以免意外移动 latest。本轮**未执行** commit/push/tag/publish。
+- **第五轮验证**：`npm test` **263/263**；`npm run check` **144 JS**；`npm pack --dry-run` **118 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:118`、`dshEntryLoadable:true`；`git-metadata:check`、`git diff --check` 通过；`git status --short` 为 **20 modified + 97 untracked、0 staged**（新增 `docs/release-checklist.md`、`test/release-check.test.js` 等显示条目；`scripts/release-check.js` 位于已折叠的未跟踪 `scripts/` 内），HEAD `9cc84b1`。

@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const TOOLS = ['beat_status', 'beat_list', 'beat_compile', 'beat_gate', 'beat_plan', 'beat_next',
+  'beat_decide', 'beat_artifact', 'beat_verify', 'beat_revert'];
+
+test('package manifest exposes all bins, the Skill, DSH bundle metadata and pinned runtime dependencies', async () => {
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.bin['agent-beat'], './bin/agent-beat.js');
+  assert.equal(pkg.bin['agent-beat-mcp'], './bin/agent-beat-mcp.js');
+  assert.equal(pkg.bin['agent-beat-panel'], './bin/agent-beat-panel.js');
+  assert.equal(pkg.bin['agent-beat-claude-hook'], './bin/agent-beat-claude-hook.js');
+  assert.equal(pkg.bin['agent-beat-codex-hook'], './bin/agent-beat-codex-hook.js');
+  assert.equal(pkg.files.includes('skills'), true);
+  assert.equal(pkg.files.includes('bin'), true);
+  assert.equal(pkg.files.includes('src'), true);
+  assert.equal(pkg.files.includes('dsh'), true);
+  assert.equal(pkg.files.includes('locale'), true);
+  assert.equal(pkg.files.includes('icon.svg'), true);
+  assert.equal(pkg.dsh.bundle.patch, './dsh/cordis.patch.yml');
+  assert.equal(pkg.exports['./dsh'], './src/hosts/dsh/index.js');
+  assert.equal(pkg.exports['./conversation-probes'], './src/hosts/conversation-probes.js');
+  assert.equal(pkg.exports['./dsh/icon'], './src/hosts/dsh/icon.svg');
+  assert.equal(pkg.exports['./dsh/locale/*.json'], './src/hosts/dsh/locale/*.json');
+  assert.equal(pkg.scripts['verify:dsh-fork'], 'node scripts/verify-dsh-fork.js');
+  assert.equal(pkg.scripts['verify:dsh-question'], 'node scripts/verify-dsh-question.js');
+  assert.equal(pkg.scripts['verify:dsh-web-question'], 'node scripts/verify-dsh-web-question.js');
+  assert.equal(pkg.scripts['verify:claude-host'], 'node scripts/verify-claude-host.js');
+  assert.equal(pkg.scripts['verify:codex-config'], 'node scripts/verify-codex-config.js');
+  assert.equal(pkg.scripts['verify:codex-hook'], 'node scripts/verify-codex-hook.js');
+  assert.equal(pkg.type, 'module');
+  assert.equal(pkg.engines.node, '>=20');
+  assert.equal(pkg.dependencies['@modelcontextprotocol/server'], '2.5.0');
+  assert.equal(pkg.dependencies.zod, '4.6.7');
+  assert.equal(pkg.devDependencies['@modelcontextprotocol/client'], '2.5.0');
+  assert.equal(Object.values(pkg.dependencies).some(value => /^[~^]/.test(value)), false);
+  for (const [name, spec] of Object.entries(pkg.dependencies)) {
+    assert.match(name, /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/);
+    assert.match(spec, /^\d+\.\d+\.\d+$/);
+  }
+});
+
+test('the packaged Skill names the tested tools and keeps the human-only boundary', async () => {
+  const skill = await readFile(join(ROOT, 'skills', 'agent-beat', 'SKILL.md'), 'utf8');
+  assert.match(skill, /^---\nname: agent-beat\ndescription: /);
+  for (const tool of TOOLS) assert.equal(skill.includes(`\`${tool}\``), true, tool);
+  for (const required of [
+    'beat_plan', 'expectedRevision', 'beat_next', 'beat_decide', 'beat_artifact', 'beat_verify',
+    'beat_revert', 'beat_compile', 'beat_gate', 'source', 'model-relayed',
+    'PENDING_DECISIONS', 'PROJECT_QUARANTINED', 'ARTIFACT_DRIFT', 'EVIDENCE_STALE',
+    'REVISION_CONFLICT', 'HUMAN_OVERRIDE', 'decision.status', 'verified: true',
+    'agent-beat decide --id', 'agent-beat revert --id', '--fork', '--apply',
+  ]) {
+    assert.equal(skill.includes(required), true, `Skill is missing ${required}`);
+  }
+  assert.match(skill, /procedural guidance only/i);
+  assert.match(skill, /does not intercept tools/i);
+  assert.match(skill, /No tool accepts a different root/i);
+});
+
+test('npm pack contains the entry points, Skill and docs but no tests, handoff or private data', { timeout: 60000 }, async () => {
+  const npmCli = process.env.npm_execpath
+    ?? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  assert.equal(existsSync(npmCli), true, 'the test needs the npm CLI script');
+  const packed = spawnSync(process.execPath, [npmCli, 'pack', '--dry-run', '--ignore-scripts', '--json'], {
+    cwd: ROOT, encoding: 'utf8', timeout: 55000,
+    env: { ...process.env, npm_config_update_notifier: 'false' },
+  });
+  assert.equal(packed.status, 0, packed.stderr);
+  const [info] = JSON.parse(packed.stdout);
+  const paths = info.files.map(file => file.path);
+  for (const expected of [
+    'package.json', 'README.md', 'LICENSE',
+    'bin/agent-beat.js', 'bin/agent-beat-mcp.js', 'bin/agent-beat-panel.js', 'bin/agent-beat-claude-hook.js', 'bin/agent-beat-codex-hook.js',
+    'src/core/index.js', 'src/core/compile.js', 'src/core/project.js',
+    'src/mcp/main.js', 'src/mcp/service.js', 'src/mcp/schemas.js', 'src/mcp/project.js', 'src/mcp/errors.js',
+    'src/panel/server.js', 'src/panel/state.js', 'src/panel/auth.js', 'src/panel/preview.js',
+    'src/panel/decide.js', 'src/panel/live.html', 'src/panel/app.js', 'src/panel/app.css',
+    'skills/agent-beat/SKILL.md',
+    'examples/fork-demo.js', 'examples/dsh-mcp.patch.yml', 'docs/dsh-native-fork.md', 'src/panel/tree.html',
+    'dsh/cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'icon.svg',
+    'src/hosts/claude.js', 'src/hosts/codex.js', 'src/hosts/apply-patch.js',
+    'src/hosts/dsh/index.js', 'src/hosts/dsh/anchors.js',
+    'src/hosts/dsh/locale/en.json', 'src/hosts/dsh/locale/zh.json',
+    'src/hosts/dsh/icon.svg',
+  ]) {
+    assert.equal(paths.includes(expected), true, `missing ${expected}`);
+  }
+  assert.equal(paths.some(path => path.startsWith('test/')), false);
+  assert.equal(paths.some(path => path.startsWith('handoff/')), false);
+  assert.equal(paths.some(path => path.startsWith('node_modules/')), false);
+  assert.equal(paths.some(path => path.startsWith('scripts/')), false);
+  assert.equal(paths.some(path => path.startsWith('.agent-beat/')), false);
+  assert.equal(paths.some(path => path.includes('DSH-handoff')), false);
+  assert.equal(paths.some(path => path.startsWith('.agent-beat/snapshots/') || path.includes('/snapshots/')), false);
+  assert.equal(paths.length > 40, true);
+  const patch = await readFile(join(ROOT, 'dsh', 'cordis.patch.yml'), 'utf8');
+  assert.match(patch, /name: 'agent-beat\/dsh'/);
+  const locale = JSON.parse(await readFile(join(ROOT, 'src', 'hosts', 'dsh', 'locale', 'en.json'), 'utf8'));
+  assert.equal(locale.meta.title, 'Agent Beat');
+  assert.match(locale.meta.description, /write, edit and apply_patch/);
+  assert.match(locale.meta.description, /write\/edit\/apply_patch/);
+  assert.match(locale.meta.description, /pwsh/);
+  const mcpExample = await readFile(join(ROOT, 'examples', 'dsh-mcp.patch.yml'), 'utf8');
+  for (const required of ['@deepseek-ai/dsh-mcp-client', 'agent-beat-mcp', 'agent-beat-mcp.js',
+    '--root', 'ELECTRON_RUN_AS_NODE', '.dsh/skills/agent-beat/SKILL.md']) {
+    assert.equal(mcpExample.includes(required), true, `DSH MCP example is missing ${required}`);
+  }
+});

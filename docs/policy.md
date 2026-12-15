@@ -1,54 +1,34 @@
 # Decision policy
 
-The product risk is not "can we block?" but "when should we ask?". Phase 0 uses a small, explicit policy.
+## Proposal classification
 
-## Risk
+The highest risk wins across the decision kind, any requested increase and the named file targets.
 
-`classifyRisk({ kind, title, question, options })` uses `kind` first:
+| Input | Initial risk | Action |
+|---|---|---|
+| Destructive action, sensitive file | Critical | Gate |
+| Data, API, operations, auth, migrations, workflows or OpenAPI targets | High | Gate |
+| Dependency, architecture, scope, content, other | Medium | Ask |
+| Ordinary local file edit | Low | Log |
+| Read or ordinary formatting | Low | Auto |
 
-| kind | Default risk |
-|---|---|
-| `destructive` | critical |
-| `data` | high |
-| `api` | high |
-| `ops` | high |
-| `architecture` | medium |
-| `dependency` | medium |
-| `scope` | medium |
-| `content` | medium |
-| `other` | medium |
+The gate evaluates declared operations only. It cannot infer intent from arbitrary source code or commands. `auto` on a read is separate from authorizing a decision.
 
-A caller may provide a `risk` hint; the engine takes the **higher** of the hint and its own classification. The model cannot downgrade a critical decision.
+## Pending questions and grants
 
-## Action
+A scope accepts one `proposed`, `asked` or `answered` question at a time. Further proposals return `ONE_AT_A_TIME`. The original `maxQuestionsPerTask` field is reserved for a future task-wide question budget.
 
-| Risk | Default action |
-|---|---|
-| critical | `gate` |
-| high | `gate` |
-| medium | `ask` |
-| low | `log` |
+Normal proposals go to manual review unless the user has granted a matching automatic choice. See [the CLI rules](../README.md#optional-automatic-decisions). Only the terminal adapter can create a grant through the package interface. The caller may revoke a grant without gaining any new privileges.
 
-`auto` is reserved for non-decision work (formatting, typo fixes) and is not created by `plan` in Phase 0.
+## Local gate
 
-## Gate
+- Supply all file targets. Use `--tool move --paths '["old","new"]'` for a move. For a patch, strings denote writes and a structured item can be `{"action":"move","path":"old","to":"new"}` or `{"action":"delete","path":"old"}`. A single blocked target denies the entire group.
+- Reads pass after path checks. Blocked internal paths, special names, parent traversal and link indirection return `UNSAFE_PATH`. Unsupported tools, including raw shell commands, return `UNSUPPORTED_TOOL`.
+- A pending gate on an overlapping target blocks across scopes. With no named targets, the proposal uses `settings.protectedGlobs`. Supported syntax includes `*`, `?` and recursive `**` path segments. An incomplete custom answer returns `PENDING_STRUCTURED_CHANGES`. An ask-level proposal alone is advisory.
+- Delete, move and high-risk operations require separate authorization even when there are no proposals. External actions such as deployment require irreversible-action confirmation.
+- A matching high-risk file write requires preparation. A stored decision alone never authorizes a write. Pass `--operation` to `gate --tool write` with the exact prepared scope and full target group. The local verdict is advisory and does not consume an execution receipt.
+- A new fork awaits manual review, including when the retired choice was automatic. An earlier grant cannot override a subsequent manual fork for the same file and fact key. Other matching proposals still use the normal eligibility checks.
+- Missing, substituted or changed files block a revert. `RECOVERY_REQUIRED` and `PROJECT_QUARANTINED` block ordinary access while a revert is unresolved. See the [recovery guide](phase-1b-report.md).
+- Without any tool or path, `gate` summarizes pending decisions in the selected scope. A summary cannot authorize a particular operation.
 
-`evaluateGate({ ledger, scopeId })`:
-
-1. If `scopeId` is missing, use the active/default scope.
-2. Collect decisions in the scope with status `proposed`, `asked`, or `answered`.
-3. Decisions with `action: "gate"` block: deny with `PENDING_DECISIONS` and return their IDs.
-4. Decisions with `action: "ask"` are advisory: allow, but return `advisoryDecisionIds` so the host can surface them.
-5. Otherwise allow.
-
-Phase 0 does not inspect tool names or paths; those are Phase 1 host-hook concerns. The CLI `gate` command still accepts `--tool`/`--path` for forward compatibility and echoes them.
-
-## Budget
-
-`settings.maxQuestionsPerTask` (default 5) caps concurrent open decisions per scope. `plan` refuses with `DECISION_BUDGET_EXCEEDED` when the cap is reached. The user must resolve or cancel one first.
-
-## Fail-open vs fail-closed
-
-- The core gate is deterministic and fail-closed when the ledger is readable.
-- Host hooks may choose to fail open on hook errors (`settings.failOpen: true`) to avoid bricking the host; that behavior belongs to the adapter, not the core.
-- A hook error is always audited as `gate-error`; it is never silent.
+Every verdict describes the local check. Real enforcement and hook error handling depend on future host integration.

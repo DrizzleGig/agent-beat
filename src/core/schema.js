@@ -1,10 +1,11 @@
-// Ledger v1: shape, limits, validation, stable hash.
+// Current ledger and read compatibility for agent-beat v1/v2.
 // Pure Node, no host imports, no I/O.
 import { createHash } from 'node:crypto';
-import { fail } from './errors.js';
+import { AgentBeatError, fail } from './errors.js';
 import { nowIso } from './ids.js';
+import { LOCAL_CONFIRMERS, validateTimeline } from './timeline.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 3;
 
 export const DECISION_STATUS = Object.freeze({
   PROPOSED: 'proposed',
@@ -41,7 +42,7 @@ export const KINDS = Object.freeze([
 
 export const DOMAINS = Object.freeze(['code', 'novel', 'writing', 'research', 'other']);
 
-export const REQUEST_ORIGINS = Object.freeze(['author', 'model-relayed', 'imported']);
+export const REQUEST_ORIGINS = Object.freeze(['author', 'model-relayed', 'imported', 'policy']);
 
 export const OBLIGATION_STATUSES = Object.freeze(['open', 'done', 'waived']);
 
@@ -86,7 +87,7 @@ export function assertText(value, field, { min = 1, max = 500, required = true }
 }
 
 export function assertScalar(value, field) {
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+  if (value === null || typeof value === 'string' || Number.isFinite(value) || typeof value === 'boolean') {
     return value;
   }
   fail('INVALID_INPUT', `${field} 必须是字符串、数字、布尔或 null`);
@@ -134,7 +135,7 @@ export function normalizeChanges(value) {
   const changes = value.map((change, index) => normalizeChange(change, index));
   const seen = new Set();
   for (const change of changes) {
-    const key = `${change.entity}\u0000${change.key}`;
+    const key = JSON.stringify([change.entity, change.key]);
     if (seen.has(key)) fail('INVALID_INPUT', `changes 有重复的 entity/key：${change.entity}/${change.key}`);
     seen.add(key);
   }
@@ -160,7 +161,11 @@ function normalizeObligations(value) {
 function changesSignature(changes) {
   const ordered = [...changes]
     .map((change) => ({ entity: change.entity, key: change.key, from: change.from, to: change.to }))
-    .sort((a, b) => `${a.entity}\u0000${a.key}`.localeCompare(`${b.entity}\u0000${b.key}`));
+    .sort((a, b) => {
+      const left = JSON.stringify([a.entity, a.key]);
+      const right = JSON.stringify([b.entity, b.key]);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
   return JSON.stringify(ordered);
 }
 
@@ -194,6 +199,8 @@ function normalizeOption(option, index) {
     statusQuo,
     noChangeReason,
     recommended: option.recommended === true,
+    recommendationReason: option.recommendationReason == null
+      ? null : assertText(option.recommendationReason, `options[${index}].recommendationReason`),
   };
 }
 
@@ -238,27 +245,23 @@ export function normalizeDecisionInput(input) {
     risk,
     options: normalizeOptions(input.options),
     evidence: normalizeEvidenceList(input.evidence),
+    paths: cloneJson(input.paths ?? []),
+    dependsOn: cloneJson(input.dependsOn ?? []),
   };
 }
 
 export function normalizeEvidenceList(value) {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) fail('INVALID_INPUT', 'evidence 必须是数组');
-  if (value.length > LIMITS.evidence) fail('INVALID_INPUT', `evidence 最多 ${LIMITS.evidence} 条`);
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > LIMITS.evidence) {
+    fail('INVALID_INPUT', `evidence 必须是数组，最多 ${LIMITS.evidence} 条`);
+  }
+  const ids = new Set();
   return value.map((item, index) => {
     if (!isPlainObject(item)) fail('INVALID_INPUT', `evidence[${index}] 必须是对象`);
-    return {
-      id: assertText(item.id, `evidence[${index}].id`, { max: 80 }),
-      kind: assertText(item.kind, `evidence[${index}].kind`, { max: 40 }),
-      uri: assertText(item.uri, `evidence[${index}].uri`, { max: 500 }),
-      hash: assertText(item.hash, `evidence[${index}].hash`, { max: 128 }),
-      quote: item.quote === undefined || item.quote === null
-        ? null
-        : assertText(item.quote, `evidence[${index}].quote`, { max: 500 }),
-      capturedAt: item.capturedAt === undefined || item.capturedAt === null
-        ? null
-        : assertText(item.capturedAt, `evidence[${index}].capturedAt`, { max: 40 }),
-    };
+    const id = assertText(item.id, `evidence[${index}].id`, { max: 80 });
+    if (ids.has(id)) fail('INVALID_INPUT', '证据编号不能重复');
+    ids.add(id);
+    return { ...cloneJson(item), id };
   });
 }
 
@@ -311,6 +314,7 @@ export function emptyLedger({ name, root, domain = 'code', now = nowIso() } = {}
     obligations: [],
     artifacts: [],
     requests: [],
+    delegations: [],
     transactions: [],
     audit: [],
     integrity: { algorithm: 'sha256', ledgerHash: null },
@@ -398,8 +402,17 @@ function validateDecisionRecord(decision, scopes, requests) {
 }
 
 export function validateLedger(data, { verifyHash = true } = {}) {
+  try {
+    return checkLedger(data, verifyHash);
+  } catch (error) {
+    if (!(error instanceof AgentBeatError) || error.code === 'LEDGER_CORRUPT') throw error;
+    fail('LEDGER_CORRUPT', error.message, { cause: error.code });
+  }
+}
+
+function checkLedger(data, verifyHash) {
   if (!isPlainObject(data)) fail('LEDGER_CORRUPT', 'ledger 必须是对象');
-  if (data.schemaVersion !== SCHEMA_VERSION) {
+  if (![1, 2, SCHEMA_VERSION].includes(data.schemaVersion)) {
     fail('LEDGER_CORRUPT', `不支持的 schemaVersion：${data.schemaVersion}（当前 ${SCHEMA_VERSION}）`);
   }
   if (!Number.isSafeInteger(data.revision) || data.revision < 0) fail('LEDGER_CORRUPT', 'revision 必须是非负整数');
@@ -433,7 +446,8 @@ export function validateLedger(data, { verifyHash = true } = {}) {
     assertText(fact.key, 'fact.key', { max: 80 });
     assertScalar(fact.value, 'fact.value');
     if (!decisionById.has(fact.sourceDecision)) fail('LEDGER_CORRUPT', `fact ${fact.id} 的 sourceDecision 不存在`);
-    if (decisionById.get(fact.sourceDecision).status !== DECISION_STATUS.COMMITTED) {
+    if ((data.schemaVersion === 1 || fact.status === 'active') &&
+        decisionById.get(fact.sourceDecision).status !== DECISION_STATUS.COMMITTED) {
       fail('LEDGER_CORRUPT', `fact ${fact.id} 来自未 committed 的 decision`);
     }
     if (!['active', 'superseded'].includes(fact.status)) fail('LEDGER_CORRUPT', `fact ${fact.id} 的 status 非法`);
@@ -447,7 +461,15 @@ export function validateLedger(data, { verifyHash = true } = {}) {
     assertText(request.id, 'request.id', { max: 80 });
     assertText(request.decisionId, 'request.decisionId', { max: 80 });
     if (!decisionById.has(request.decisionId)) fail('LEDGER_CORRUPT', `request ${request.id} 指向不存在的 decision`);
-    if (!REQUEST_ORIGINS.includes(request.origin)) fail('LEDGER_CORRUPT', `request ${request.id} 的 origin 非法`);
+    if ((data.schemaVersion === 1 && request.origin === 'policy') ||
+        ((data.schemaVersion === 1 || request.origin !== null) && !REQUEST_ORIGINS.includes(request.origin))) {
+      fail('LEDGER_CORRUPT', `request ${request.id} 的 origin 非法`);
+    }
+  }
+  if (data.schemaVersion >= 2) validateHistory(data, decisionById);
+  if (data.schemaVersion >= 3) {
+    assertUniqueIds(data.transactions, 'transactions');
+    validateTimeline(data, decisionById);
   }
   if (!isPlainObject(data.integrity) || typeof data.integrity.ledgerHash !== 'string') {
     fail('LEDGER_CORRUPT', 'integrity.ledgerHash 缺失');
@@ -462,4 +484,162 @@ export function validateLedger(data, { verifyHash = true } = {}) {
     }
   }
   return data;
+}
+
+export function recommendedOptionId(options) {
+  const recommended = options.filter(item => item.recommended);
+  return recommended.length === 1 ? recommended[0].id : null;
+}
+
+// Excludes mutable lifecycle fields (status, display time, choice). A change
+// to any input shown to a reviewer requires a fresh request.
+export function cardHash(projectId, context, decision) {
+  const { id, scopeId, title, question, kind, risk, action, options, evidence, draft } = decision;
+  const payload = { projectId, context, id, scopeId, title, question, kind, risk, action, options, evidence, draft,
+    paths: decision.paths, dependsOn: decision.dependsOn, forkedFrom: decision.forkedFrom };
+  return createHash('sha256').update(stableStringify(payload)).digest('hex');
+}
+
+function requireRecord(condition, message) {
+  if (!condition) fail('LEDGER_CORRUPT', message);
+}
+
+function validateHistory(ledger, decisions) {
+  const open = new Set();
+  const grants = ledger.delegations ?? [];
+  assertArray(grants, 'delegations');
+  assertUniqueIds(grants, 'delegations');
+  const grantById = new Map();
+  const activeScopes = new Set();
+  for (const grant of grants) {
+    requireRecord(LOCAL_CONFIRMERS.includes(grant.confirmedBy) && grant.projectId === ledger.project.id &&
+      ledger.scopes.some(s => s.id === grant.scopeId) && Array.isArray(grant.paths) && grant.paths.length &&
+      grant.paths.every(p => typeof p === 'string' && p.length) &&
+      ['architecture', 'dependency', 'scope', 'content', 'other'].includes(grant.kind) &&
+      typeof grant.entity === 'string' && typeof grant.key === 'string' &&
+      Number.isSafeInteger(grant.issuedRevision) && grant.issuedRevision > 0 && grant.issuedRevision <= ledger.revision &&
+      grant.maxChoices === 5 && grant.durationMinutes === 30 &&
+      Date.parse(grant.expiresAt) - Date.parse(grant.issuedAt) === grant.durationMinutes * 60_000,
+      '自动授权范围或期限非法');
+    if (grant.revokedAt == null) {
+      requireRecord(!activeScopes.has(grant.scopeId) && grant.revokedRevision == null, '同一范围重复授权');
+      activeScopes.add(grant.scopeId);
+    } else {
+      requireRecord(Number.isSafeInteger(grant.revokedRevision) && grant.revokedRevision > grant.issuedRevision &&
+        grant.revokedRevision <= ledger.revision, '撤销版本不正确');
+    }
+    grantById.set(grant.id, { grant, used: 0 });
+  }
+  const requests = new Map(ledger.requests.map(r => [r.id, r]));
+  for (const decision of decisions.values()) {
+    if (OPEN_DECISION_STATUSES.includes(decision.status)) {
+      requireRecord(!open.has(decision.scopeId), `范围 ${decision.scopeId} 有多个未决问题`);
+      open.add(decision.scopeId);
+    }
+    const request = requests.get(decision.requestId);
+    if (decision.requestId != null) {
+      requireRecord(request?.decisionId === decision.id, `决策 ${decision.id} 与请求不匹配`);
+    }
+    requireRecord(decision.recommendedOptionId === recommendedOptionId(decision.options),
+      `决策 ${decision.id} 的推荐项不一致`);
+    if (decision.draft != null) {
+      const { origin, optionId, customText, changes, changesOrigin } = decision.draft;
+      requireRecord(['author', 'model-relayed'].includes(origin) && Array.isArray(changes), '草稿格式错误');
+      requireRecord(changes.length ? changesOrigin === 'model-relayed' : changesOrigin === null,
+        '草稿差分来源错误');
+      if (optionId !== null) {
+        requireRecord(decision.options.some(o => o.id === optionId) && customText === null && !changes.length,
+          '选项草稿不能覆盖原差分');
+      } else {
+        assertText(customText, 'draft.customText', { max: 2000 });
+        normalizeChanges(changes);
+      }
+    }
+    if (decision.status === 'answered') requireRecord(decision.draft != null, '缺少待确认的原文');
+    if (decision.status === 'committed') {
+      if (request.status === 'legacy') {
+        requireRecord(decision.resolvedBy === 'legacy', '历史记录不能作为人工回执');
+      } else {
+        const resolver = request.origin === 'policy' ? 'policy' : 'human';
+        requireRecord(request.status === 'consumed' && decision.resolvedBy === resolver, '缺少对应的已消费回执');
+      }
+    } else if (decision.status !== 'superseded') {
+      requireRecord(decision.chosen === null && decision.resolvedBy === null, '未提交的决策不能有最终选择');
+    }
+  }
+  for (const request of ledger.requests) {
+    if (request.status === 'legacy') {
+      requireRecord(!request.confirmedBy, '历史回执不可声明人工核验');
+      continue;
+    }
+    const d = decisions.get(request.decisionId);
+    requireRecord(request.projectId === ledger.project.id && request.scopeId === d.scopeId, '请求不属于这个项目或范围');
+    requireRecord(['pending', 'displayed', 'expired', 'superseded', 'answered', 'cancelled', 'consumed'].includes(request.status),
+      '请求状态错误');
+    requireRecord(Number.isSafeInteger(request.expectedRevision) && request.expectedRevision <= ledger.revision &&
+      request.expectedRevision > 0 && Number.isFinite(Date.parse(request.expiresAt)) &&
+      /^[0-9a-f]{64}$/.test(request.contentHash), '请求绑定字段错误');
+    if (['pending', 'displayed'].includes(request.status)) {
+      requireRecord(d.requestId === request.id && OPEN_DECISION_STATUSES.includes(d.status) &&
+        request.origin === null && !request.confirmedBy &&
+        (request.status === 'pending' ? request.displayedAt === null : Number.isFinite(Date.parse(request.displayedAt))),
+      '待处理请求没有指向当前问题');
+    }
+    if (request.status === 'consumed') {
+      requireRecord(d.requestId === request.id && ['committed', 'superseded'].includes(d.status) &&
+        Date.parse(request.consumedAt) < Date.parse(request.expiresAt) &&
+        request.consumedAt === d.committedAt && d.chosen && typeof request.usedDraft === 'boolean' &&
+        stableStringify(request.draft) === stableStringify(d.draft) &&
+        request.contentHash === cardHash(ledger.project.id, request.context, d), '已提交的卡片或回执不一致');
+      const option = d.options.find(o => o.id === d.chosen?.optionId);
+      if (request.origin === 'policy') {
+        const usage = grantById.get(request.delegationId);
+        const grant = usage?.grant;
+        const fileKey = path => process.platform === 'win32' ? path.toLowerCase() : path;
+        requireRecord(grant && grant.scopeId === d.scopeId && grant.kind === d.kind && grant.id === d.delegationId &&
+          request.context?.delegationId === grant.id && grant.expiresAt === request.expiresAt &&
+          grant.issuedRevision < request.expectedRevision && (!grant.revokedRevision || grant.revokedRevision > request.expectedRevision) &&
+          Date.parse(request.consumedAt) >= Date.parse(grant.issuedAt) && ++usage.used <= grant.maxChoices &&
+          ['medium', 'low'].includes(d.risk) && d.action !== 'gate' && !d.askedAt && !d.draft &&
+          !request.displayedAt && !request.confirmedBy && !request.usedDraft && option?.recommendationReason &&
+          d.recommendedOptionId === option.id && !option.obligations?.length &&
+          Array.isArray(d.paths) && d.paths.length === grant.paths.length &&
+          d.paths.map(fileKey).sort().join('\0') === grant.paths.map(fileKey).sort().join('\0') &&
+          option.changes.every(c => c.entity === grant.entity && c.key === grant.key), '自动选择与授权范围不一致');
+      } else {
+        requireRecord(Number.isFinite(Date.parse(request.displayedAt)) && LOCAL_CONFIRMERS.includes(request.confirmedBy) &&
+          request.origin === (request.usedDraft ? d.draft?.origin : 'author'), '人工回执来源不一致');
+      }
+      const answer = option?.id ?? d.draft?.customText;
+      const changes = option?.changes ?? d.draft?.changes;
+      requireRecord(request.usedDraft ? d.draft && d.draft.optionId === d.chosen.optionId : Boolean(option),
+        '选择与回复来源不一致');
+      requireRecord(answer != null && answer === request.answer && answer === (d.chosen.optionId ?? d.chosen.customText)
+        && stableStringify(changes) === stableStringify(d.chosen.changes), '实际选择与确认内容不一致');
+    }
+  }
+
+  const latest = new Map();
+  const activeKeys = new Set();
+  for (const fact of ledger.facts) {
+    const key = JSON.stringify([fact.entity, fact.key]);
+    const source = decisions.get(fact.sourceDecision);
+    requireRecord(['committed', 'superseded'].includes(source.status), '事实缺少有效来源');
+    requireRecord(Array.isArray(source.chosen?.changes), '事实的来源缺少差分');
+    const change = source.chosen.changes.find(c => c?.entity === fact.entity && c.key === fact.key);
+    requireRecord(change && change.to === fact.value, `事实 ${fact.id} 与选择不一致`);
+    const prior = latest.get(key);
+    if (ledger.schemaVersion === 2 && source.resolvedBy !== 'legacy') {
+      requireRecord((prior?.id ?? null) === fact.previousFactId, `事实 ${fact.id} 的历史断开`);
+    }
+    if (fact.previousFactId !== null && ledger.schemaVersion === 2) {
+      requireRecord(prior && prior.id === fact.previousFactId && prior.value === change.from &&
+        prior.status === 'superseded', `事实 ${fact.id} 的前一版本非法`);
+    }
+    if (fact.status === 'active') {
+      requireRecord(!activeKeys.has(key), '同一实体和键只能有一条生效事实');
+      activeKeys.add(key);
+    }
+    latest.set(key, fact);
+  }
 }
