@@ -35,6 +35,7 @@ function lineForPreview(preview, validation) {
   const lines = [
     `agent-beat 只读预览 · 决定 ${preview.decisionId} · 账本版本 ${preview.revision}`,
     `锚点：会话 ${anchor.sessionId} · 事件序号 ${anchor.eventSeq}（${anchor.eventType}，包含边界）`,
+    anchor.artifactId === null ? '锚点来源：创建锚点（尚无写入产物）' : `锚点来源：写入产物 ${anchor.artifactId}`,
     `将撤回 ${preview.branch.decisions.length} 条决定、处理 ${preview.branch.files.length} 个文件、` +
       `回退 ${preview.branch.facts.length} 条事实；新 fork 决定 ${preview.branch.forkDecisionId}`,
   ];

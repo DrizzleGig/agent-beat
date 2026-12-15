@@ -6,7 +6,7 @@ import {
   artifactOperation, ledgerPath, readLedger,
 } from '../src/core/index.js';
 import {
-  dshAnchorPath, readDshAnchors, recordDshAnchor,
+  dshAnchorPath, previewDshBranch, readDshAnchors, recordDshAnchor, recordDshCreationAnchor,
 } from '../src/hosts/dsh/anchors.js';
 import {
   dshBranchPath, readDshBranches, transitionDshBranch,
@@ -278,4 +278,31 @@ test('the DSH command requires confirm, previews first, and reports completion o
   const repeated = await call(`branch ${id} confirm`);
   assert.equal(repeated.kind, 'error');
   assert.match(repeated.text, /DSH_BRANCH_EXISTS/);
+});
+
+test('a decision without a write anchor can preview and branch from its creation anchor', async t => {
+  const root = await setup(t);
+  const id = await choose(root, { option: 'b' });
+  await recordDshCreationAnchor(root, {
+    decisionId: id, sessionId: 'session-source', eventSeq: 7, tool: 'write', callId: CALL_ID,
+  });
+  const preview = await previewDshBranch(root, { id });
+  assert.equal(preview.anchorSource, 'creation');
+  assert.equal(preview.anchor.artifactId, null);
+  assert.equal(preview.anchor.sessionId, 'session-source');
+  assert.equal(preview.anchor.eventSeq, 7);
+  assert.equal(preview.branch.files.length, 0);
+
+  const env = environment({ root, sourceSessionId: 'session-source', sourceEventSeq: 7 });
+  const result = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent });
+  assert.equal(result.ok, true);
+  assert.deepEqual(env.state.forkCalls, [{ sessionId: 'session-source', atSeq: 7 }]);
+  const ledger = await readLedger(root);
+  const branch = (await readDshBranches(root, { ledger })).branches[0];
+  assert.equal(branch.artifactId, null);
+  assert.equal(branch.status, 'forked');
+  const forkAnchor = (await readDshAnchors(root, { ledger })).creationAnchors
+    .find(anchor => anchor.decisionId === result.forkDecisionId);
+  assert.equal(forkAnchor.sessionId, 'session-source');
+  assert.equal(forkAnchor.eventSeq, 7);
 });

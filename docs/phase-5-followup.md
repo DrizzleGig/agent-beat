@@ -146,3 +146,9 @@
 - `src/panel/live.html` 新增“可视化选项与差分编辑”区域：标题/问题/类型输入、选项行（id、标签、动作、推荐、保持现状、理由）及每个选项的差分行（实体、键、from、to、证据 id），可添加/移除选项与差分；“从 JSON 载入”“应用到 JSON”在表单与既有 JSON 之间转换。
 - `src/panel/app.js` 新增可视化表单构建/校验/合并逻辑：非保持现状选项要求至少一条差分，选项 id 不变时保留原 JSON 中其他字段（costs/outcomes 等）；应用后仍走既有“创建决定”确认短语与服务器校验，不绕过任何权限边界。
 - `src/panel/app.css` 增加可视化编辑器样式。既有 `verify:panel-ui` 与 `verify:panel-ui-writes` 浏览器检查通过；全量 268/268 测试、146 JS、pack/verify-package 通过。
+
+## 19. 0.2.0 开发中：按创建锚点直接分支
+
+- `previewDshBranch` 在决定没有写锚点时回退到 `creationAnchors`（`anchorSource: 'creation'`、`artifactId: null`）；有写锚点时保持原校验路径（stale/conflict 规则不变）。
+- DSH branch journal 允许 `artifactId: null`（来自创建锚点的分支没有写入产物）；branch-action 仍以创建锚点为源事件校验/分叉，并为 fork 决定记录自身创建锚点；命令预览文本标注创建锚点来源。
+- 新增 dsh-branch 测试：选择无文件变化的已提交决定、记录 creation anchor 后可 preview 且可实际执行 DSH branch，验证 forkCalls、branch.artifactId=null 与 fork 创建锚点。全量 **269/269**、146 JS、pack/verify-package 通过。

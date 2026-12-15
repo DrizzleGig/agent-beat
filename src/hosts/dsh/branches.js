@@ -61,7 +61,7 @@ function validateBranch(value, ledger) {
   if (!Number.isSafeInteger(value.parentEventSeq) || value.parentEventSeq < 0) corrupt('parentEventSeq 非法');
   text(value.tool, 'tool', 100);
   text(value.callId, 'callId', 300);
-  text(value.artifactId, 'artifactId', 200);
+  nullableText(value.artifactId, 'artifactId', 200);
   if (typeof value.planHash !== 'string' || !/^[0-9a-f]{64}$/.test(value.planHash)) corrupt('planHash 非法');
   if (!Number.isSafeInteger(value.baseRevision) || value.baseRevision < 0) corrupt('baseRevision 非法');
   if (!DSH_BRANCH_STATUSES.includes(value.status)) corrupt('status 非法');

@@ -382,6 +382,8 @@ export async function releaseDshArtifactLease(root, { operationId, ownerId } = {
 function anchorForPreview(data, decisionId, artifact) {
   const candidates = data.anchors.filter(anchor => anchor.decisionId === decisionId);
   if (!candidates.length) {
+    const creation = creationAnchorForPreview(data, decisionId);
+    if (creation) return { ...creation, artifactId: null };
     fail('DSH_ANCHOR_NOT_FOUND', '该决定还没有记录 DSH 会话锚点');
   }
   const matching = candidates.filter(anchor => anchor.artifactId === artifact?.id);
@@ -441,6 +443,7 @@ export async function previewDshBranch(root, { id } = {}) {
       forkedFrom: decision.forkedFrom ?? null,
     },
     anchor: { ...anchor },
+    anchorSource: anchor.artifactId === null ? 'creation' : 'write',
     creationAnchor: creationAnchorForPreview(anchors, id),
     boundary: {
       eventType: anchor.eventType,
