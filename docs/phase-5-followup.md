@@ -97,12 +97,10 @@
 - Registry 安装复核：全新临时目录安装成功，五个 bin 链接存在，安装后的 CLI `--help` 与 `init` 退出 0，`agent-beat/conversation-probes` 与 `agent-beat/conversation` 导入成功。
 - 发布后工作树保持干净；`docs/release-checklist.md` 记录完整发布结果。真实账号/模型/真人确认等边界未改变。
 
-## 11. 第六轮优化（同日，发布后）：CLI 命令层拆分（F11 部分）
+## 11. 第六轮 CLI 拆分（已回退）
 
-- [src/cli/main.js](src/cli/main.js) 从 573 行降为约 31 行：只保留 `main(argv)`、参数解析调用与统一错误输出；错误码/退出码映射移到 [src/cli/io.js](src/cli/io.js)。
-- 新增 [src/cli/io.js](src/cli/io.js)（EXIT、emit/emitJson、printHelp/printStatus/printList/printDoctor、errorExitCode）与 [src/cli/commands.js](src/cli/commands.js)（21 个逐命令处理器 + 约 10 行 `runCommand` 分发器）。原 330 行左右单函数 switch 已拆成小处理器；命令语义、输出与退出码保持不变（现有 CLI 测试全部通过）。
-- 验证：`npm test` **263/263**；`npm run check` **146 JS**；`npm pack --dry-run` **120 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:120`、`dshEntryLoadable:true`；`git-metadata:check`、`git diff --check` 通过。
-- 这是已发布 `0.1.0-alpha.0` 之后的主分支优化；未修改 npm 已发布版本，未重新发布。
+- 曾把 [src/cli/main.js](src/cli/main.js) 拆为 main/io/commands 三个文件；后续评估认为它没有修复缺陷或性能问题，只是中性可维护性重构，且没有具体维护痛点。按用户标准（收益与成本相当就不做）已回退到拆分前的单文件实现，保留原 CLI 行为。
+- 拆分引入的 `src/cli/io.js`、`src/cli/commands.js` 已移除；CLI 相关测试全部通过。
 
 ## 12. 第七轮开发（同日，发布后）：paired 提交后真实子进程崩溃恢复测试
 
