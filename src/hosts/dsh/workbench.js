@@ -72,17 +72,28 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default' } = {}) {
         expiresAt: latest.expiresAt, maxChoices: latest.maxChoices,
       } : null,
     },
-    decisions: ledger.decisions.map(decision => ({
-      id: decision.id, scopeId: decision.scopeId, title: decision.title, question: decision.question,
-      kind: decision.kind, risk: decision.risk, action: decision.action, status: decision.status,
-      recommendedOptionId: decision.recommendedOptionId ?? null,
-      chosen: chosenView(decision.chosen), resolvedBy: decision.resolvedBy ?? null,
-      forkedFrom: decision.forkedFrom ?? null, dependsOn: [...(decision.dependsOn ?? [])],
-      paths: [...(decision.paths ?? [])],
-      options: decision.options.map(optionView),
-      evidence: decision.evidence.map(evidenceView),
-      createdAt: decision.createdAt ?? null, committedAt: decision.committedAt ?? null,
-    })),
+    decisions: ledger.decisions.map(decision => {
+      const artifact = [...(ledger.artifacts ?? [])].reverse().find(item =>
+        item.decisionId === decision.id && item.status !== 'aborted');
+      const image = value => value == null ? null : {
+        hash: value.hash ?? null, existed: value.existed === true, size: value.size ?? 0,
+      };
+      return {
+        id: decision.id, scopeId: decision.scopeId, title: decision.title, question: decision.question,
+        kind: decision.kind, risk: decision.risk, action: decision.action, status: decision.status,
+        recommendedOptionId: decision.recommendedOptionId ?? null,
+        chosen: chosenView(decision.chosen), resolvedBy: decision.resolvedBy ?? null,
+        forkedFrom: decision.forkedFrom ?? null, dependsOn: [...(decision.dependsOn ?? [])],
+        paths: [...(decision.paths ?? [])],
+        artifactStatus: artifact?.status ?? null,
+        files: (artifact?.files ?? []).map(file => ({
+          path: file.path, before: image(file.before), after: image(file.after),
+        })),
+        options: decision.options.map(optionView),
+        evidence: decision.evidence.map(evidenceView),
+        createdAt: decision.createdAt ?? null, committedAt: decision.committedAt ?? null,
+      };
+    }),
   };
 }
 
@@ -93,7 +104,7 @@ export function registerWorkbench(ctx, { projectForAgent, scopeId = 'default' })
     if (!connection?.rpc || typeof connection.rpc.handle !== 'function') return;
     connection.rpc.handle(WORKBENCH_CHANNEL, async (method, payload, signal, peer) => {
       if (peer?.principal?.kind !== 'owner') {
-        return { ok: false, error: { code: 'agent-beat/forbidden', message: 'agent-beat workbench requires owner access.' } };
+        return { ok: false, error: { code: 'agent-beat/forbidden', message: 'agent-beat workbench requires owner access.', details: {} } };
       }
       try {
         const agents = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) ?? ctx.agents;
@@ -112,7 +123,7 @@ export function registerWorkbench(ctx, { projectForAgent, scopeId = 'default' })
         }
         if (method === 'preview') {
           if (typeof payload?.decisionId !== 'string' || !payload.decisionId) {
-            return { ok: false, error: { code: 'agent-beat/INVALID_INPUT', message: '需要 decisionId' } };
+            return { ok: false, error: { code: 'agent-beat/INVALID_INPUT', message: '需要 decisionId', details: {} } };
           }
           signal?.throwIfAborted?.();
           const preview = await panelRevertPreview(binding.root, {
@@ -120,12 +131,13 @@ export function registerWorkbench(ctx, { projectForAgent, scopeId = 'default' })
           });
           return { ok: true, value: preview };
         }
-        return { ok: false, error: { code: 'agent-beat/unknown-method', message: '未知的 workbench 操作' } };
+        return { ok: false, error: { code: 'agent-beat/unknown-method', message: '未知的 workbench 操作', details: {} } };
       } catch (error) {
         const code = safeCode(error);
         return { ok: false, error: {
           code: `agent-beat/${code}`,
           message: SAFE_MESSAGES[code] ?? SAFE_MESSAGES.INTERNAL_ERROR,
+          details: {},
         } };
       }
     });

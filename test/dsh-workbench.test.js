@@ -64,6 +64,11 @@ test('workbench RPC is owner-only and serves snapshot plus fork impact preview',
   assert.equal(snapshot.ok, true);
   assert.equal(snapshot.value.initialized, true);
   assert.ok(snapshot.value.decisions.some(item => item.id === id));
+  const snapshotDecision = snapshot.value.decisions.find(item => item.id === id);
+  assert.equal(snapshotDecision.artifactStatus, 'recorded');
+  assert.equal(snapshotDecision.files[0].path, '接口.txt');
+  assert.ok(snapshotDecision.files[0].before.hash);
+  assert.ok(snapshotDecision.files[0].after.hash);
 
   const preview = await handler.fn('preview', { sessionId: 'session-1', decisionId: id }, signal, owner);
   assert.equal(preview.ok, true, JSON.stringify(preview));
@@ -79,5 +84,11 @@ test('the DSH manifest declares the client half of the workbench', async () => {
   const client = await readFile(fileURLToPath(new URL('../src/hosts/dsh/client.js', import.meta.url)), 'utf8');
   assert.match(client, /sidebarRightTabs/);
   assert.match(client, /sidebar\.right\.pane\.tab/);
-  assert.match(client, /conversation\.session\.header\.utilities/);
+  assert.match(client, /guide:/);
+  assert.doesNotMatch(client, /conversation\.session\.header\.utilities/);
+  assert.match(client, /搜索问题、选项或编号/);
+  assert.match(client, /全部文件/);
+  assert.match(client, /当时采用/);
+  assert.match(client, /查看改选影响/);
+  assert.match(client, /文件与依据/);
 });
