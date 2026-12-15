@@ -1,6 +1,6 @@
 {
   "name": "agent-beat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local decision history, human review and risk-based checks for AI agents.",
   "author": "DrizzleGig",
   "license": "MIT",
