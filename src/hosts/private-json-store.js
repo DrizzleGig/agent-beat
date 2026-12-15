@@ -39,21 +39,24 @@ export async function ensurePrivateDirectory(root, segments, {
 }
 
 /**
- * Read and parse a private JSON file. Returns null when the directory or file
- * is missing (read paths never create directories). Path/symlink errors use
- * `code`; JSON parse errors use `invalidCode` (defaults to `code`).
+ * Read and parse a private JSON file. Returns `{ found: false, data: null }`
+ * when the directory or file is missing (read paths never create directories),
+ * and `{ found: true, data }` otherwise. `found` is separate from the parsed
+ * value so a JSON literal `null` is still validated as a (corrupt) payload
+ * instead of being mistaken for a missing file. Path/symlink errors use `code`;
+ * JSON parse errors use `invalidCode` (defaults to `code`).
  */
 export async function readPrivateJson(root, {
   segments, filename, label = '私有状态', code = 'UNSAFE_PATH', invalidCode = code, missingOk = true,
 } = {}) {
   const directory = await ensurePrivateDirectory(root, segments, { create: false, code, label });
-  if (!directory) return missingOk ? null : fail(code, `${label}不存在`);
+  if (!directory) return missingOk ? { found: false, data: null } : fail(code, `${label}不存在`);
   const file = join(directory, filename);
   let info;
   try {
     info = await lstat(file);
   } catch (error) {
-    if (error?.code === 'ENOENT') return missingOk ? null : fail(code, `${label}不存在`);
+    if (error?.code === 'ENOENT') return missingOk ? { found: false, data: null } : fail(code, `${label}不存在`);
     throw error;
   }
   if (info.isSymbolicLink() || !info.isFile()) fail(code, `${label}不是普通文件`);
@@ -61,7 +64,7 @@ export async function readPrivateJson(root, {
   if (!insideRoot(rootReal, await realpath(file))) fail(code, `${label}解析到项目外`);
   const raw = await readFile(file, 'utf8');
   try {
-    return JSON.parse(raw);
+    return { found: true, data: JSON.parse(raw) };
   } catch {
     fail(invalidCode, `${label}不是合法 JSON`);
   }

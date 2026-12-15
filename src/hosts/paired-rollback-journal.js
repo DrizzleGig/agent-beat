@@ -106,15 +106,15 @@ function emptyJournal(ledger) {
 
 async function loadJournal(root, ledger) {
   // Reads are side-effect free: readPrivateJson never creates .agent-beat/host.
-  const data = await readPrivateJson(root, {
+  const result = await readPrivateJson(root, {
     segments: JOURNAL_SEGMENTS,
     filename: JOURNAL_FILE,
     label: '配对回退日志',
     code: 'UNSAFE_PATH',
     invalidCode: 'PAIRED_ROLLBACK_JOURNAL_CORRUPT',
   });
-  if (data === null) return emptyJournal(ledger);
-  return validateJournal(data, ledger);
+  if (!result.found) return emptyJournal(ledger);
+  return validateJournal(result.data, ledger);
 }
 
 async function writeJournal(root, data, lock) {

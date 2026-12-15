@@ -1,5 +1,5 @@
 // Cooperative single-writer lock for a local filesystem.
-import { mkdir, open, readFile, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -62,12 +62,29 @@ async function recoverStale(file, old, staleMs) {
   const generation = createHash('sha256').update(old.token).digest('hex');
   const claim = `${file}.recover-${generation}`;
   let guard;
-  try {
-    guard = await open(claim, 'wx', 0o600);
-  } catch (error) {
-    if (error.code === 'EEXIST') return false;
-    throw error;
+  for (let attempt = 0; attempt < 2 && !guard; attempt += 1) {
+    try {
+      guard = await open(claim, 'wx', 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      let claimInfo;
+      try {
+        claimInfo = await stat(claim);
+      } catch (statError) {
+        if (statError.code === 'ENOENT') continue;
+        throw statError;
+      }
+      // Only an abandoned recovery lease is reclaimable. A fresh claim means
+      // another contender is recovering this generation right now.
+      if (Date.now() - claimInfo.mtimeMs <= staleMs) return false;
+      try {
+        await unlink(claim);
+      } catch (unlinkError) {
+        if (unlinkError.code !== 'ENOENT') throw unlinkError;
+      }
+    }
   }
+  if (!guard) return false;
   try {
     const current = await readLock(file);
     if (current?.token !== old.token || lockState(current, staleMs) !== 'stale') return false;

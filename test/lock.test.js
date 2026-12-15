@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { mutateLedger } from '../src/core/ledger.js';
 import {
   acquireLock,
@@ -68,6 +69,37 @@ test('two contenders recover a stale local lock without displacing the winner', 
     for (const { value } of winners) await value.release();
   }
   await assert.rejects(() => readFile(lockPath(root), 'utf8'), (error) => error.code === 'ENOENT');
+});
+
+test('an abandoned stale recovery claim expires, while a fresh claim still blocks recovery', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'agent-beat-lock-claim-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await initLedger({ root, name: 'demo' });
+  await mkdir(join(root, '.agent-beat'), { recursive: true });
+  const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+  const old = '2000-01-01T00:00:00.000Z';
+  const writeStale = async token => {
+    await writeFile(lockPath(root), JSON.stringify({
+      pid: deadPid, hostname: hostname(), token, startedAt: old, heartbeatAt: old,
+    }));
+  };
+  const claimFor = token => `${lockPath(root)}.recover-${createHash('sha256').update(token).digest('hex')}`;
+
+  const expiredToken = 'stale-expired-claim';
+  await writeStale(expiredToken);
+  await writeFile(claimFor(expiredToken), '');
+  const past = new Date(Date.now() - 120000);
+  await fs.utimes(claimFor(expiredToken), past, past);
+  const lock = await acquireLock(root, { timeoutMs: 1500 });
+  assert.equal(typeof lock.token, 'string');
+  await lock.release();
+  await assert.rejects(() => readFile(claimFor(expiredToken), 'utf8'),
+    error => error.code === 'ENOENT');
+
+  const freshToken = 'stale-fresh-claim';
+  await writeStale(freshToken);
+  await writeFile(claimFor(freshToken), '');
+  await assert.rejects(acquireLock(root, { timeoutMs: 250 }), { code: 'LOCK_TIMEOUT' });
 });
 
 test('a held lock times out instead of double-writing', async (t) => {

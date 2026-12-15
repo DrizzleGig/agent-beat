@@ -123,3 +123,10 @@
 - npm 发布：`agent-beat@0.1.0` 到官方 registry，`--tag latest`；发布后 `latest: 0.1.0`、`alpha: 0.1.0-alpha.0`。npm 的 Security Key 2FA 由用户在 Edge 窗口完成（第一次授权链接过期，重新发起后成功）。
 - Registry 复验：全新临时目录 + fresh cache 安装成功，5 个 bin 齐全，CLI `--help` / `init` 退出 0，`agent-beat/conversation-probes` 导入成功。
 - 开发计划中代码级 POSIX 检查项已勾选；剩余需人工的“作者三项真实任务体验验收”与真实账号/模型/真人确认继续明确后置。详细发布记录见 `docs/release-checklist.md`。
+
+## 15. 评审后修复（同日，0.1.0 发布后）：null 状态 fail-open 与 stale claim
+
+- **F-01 私有状态 `null` 误判为缺失**：`readPrivateJson` 改为返回 `{found, data}` 契约；anchors/branches/journal 仅在 `found:false` 时使用空结构，JSON 字面量 `null` 会进入各自的 validator 并按 `DSH_ANCHOR_CORRUPT` / `DSH_BRANCH_CORRUPT` / `PAIRED_ROLLBACK_JOURNAL_CORRUPT` 失败关闭。新增 [test/private-json-store.test.js](test/private-json-store.test.js) 回归测试。
+- **F-02 stale-lock recovery claim 残留**：`src/core/lock.js` 在创建 recovery claim 遇到 EEXIST 时，只清理 mtime 已超过同一 `staleMs` 的过期 claim 并重试一次；新鲜 claim 仍会阻止抢占。新增 `test/lock.test.js` 用例验证“过期 claim 可回收、新鲜 claim 仍阻塞”。
+- **F-03（prepared 且没有 committed revert transaction 的重试/放弃语义）** 留作单独状态机/CLI 设计，不在本次 bugfix 中仓促决定。
+- 验证：`npm test` **266/266**；`npm run check` **146 JS**；`npm pack --dry-run` **118 文件**；`verify:package` 通过。该提交位于已发布 `0.1.0` 之后，尚未提升版本或重新发布。

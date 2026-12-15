@@ -106,13 +106,13 @@ function emptyFile(ledger) {
 }
 
 async function loadFile(root, ledger) {
-  const data = await readPrivateJson(root, {
+  const result = await readPrivateJson(root, {
     segments: BRANCH_SEGMENTS,
     filename: BRANCH_FILE,
     label: 'DSH 分支日志',
     code: 'DSH_BRANCH_CORRUPT',
   });
-  return data === null ? emptyFile(ledger) : validateFile(data, ledger);
+  return result.found ? validateFile(result.data, ledger) : emptyFile(ledger);
 }
 
 export async function readDshBranches(root, { ledger } = {}) {

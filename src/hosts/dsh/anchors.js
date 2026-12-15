@@ -135,13 +135,13 @@ function emptyFile(ledger) {
 }
 
 async function loadFile(root, ledger) {
-  const data = await readPrivateJson(root, {
+  const result = await readPrivateJson(root, {
     segments: ANCHOR_SEGMENTS,
     filename: ANCHOR_FILE,
     label: 'DSH 锚点',
     code: 'DSH_ANCHOR_CORRUPT',
   });
-  return data === null ? emptyFile(ledger) : validateFile(data, ledger);
+  return result.found ? validateFile(result.data, ledger) : emptyFile(ledger);
 }
 
 /**
