@@ -50,3 +50,9 @@
 - 发布提交 `903c339 release: v0.1.1`（main 经 GitHub API 同步）；tag `v0.1.1`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.1.1>。
 - npm：`agent-beat@0.1.1`，`latest` → `0.1.1`，`alpha` 保留 `0.1.0-alpha.0`。包含评审修复（私有状态 JSON `null` 拒绝、过期 stale recovery claim 回收）。
 - 发布前验证：`npm test` 266/266、`npm run check` 146 JS、pack 118、`verify:package` ok；npm Security Key 2FA 由用户在 Edge 窗口完成。
+
+## 7. 0.2.0 发布记录（2026-12-15）
+
+- 发布提交 `b93ab89 release: v0.2.0`；tag `v0.2.0`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.2.0>。
+- npm：`agent-beat@0.2.0`，`latest` → `0.2.0`，`alpha` 保留 `0.1.0-alpha.0`。npm 授权页曾过期一次，重试后由用户完成 Security Key；registry 最终可见 0.2.0。
+- 发布前验证：`npm test` 270/270、`npm run check` 147 JS、pack 119、`verify:package` ok。包含 0.1.1 评审修复、paired abandon 恢复语义、DSH fork 创建锚点/creation-anchor 分支/paired 结果适配、面板可视化选项与差分编辑。

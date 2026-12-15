@@ -158,3 +158,8 @@
 - 新增 package export `./dsh/paired`（`src/hosts/dsh/paired-host.js`）：`executePairedRollbackDsh` / `adoptPairedRollbackDsh` 把 DSH host branch-action 的 live ctx 执行/认领结果适配成通用 paired 结果契约（host、applied/fileApplied、rollbackId、journalStatus、conversation.sourceSessionId/childSessionId 等）。DSH 仍需要宿主 live ctx 并使用自身 anchors/branches journal；共享的 conversation contract/路由保持既有边界，不伪造宿主无关的 ctx 队列。
 - 维护债评估：公共导出审计得到一批导出名，但多数属于 package API/DSH bundle 入口或为后续扩展保留，未做破坏性删除；F11 的大型函数拆分按此前结论不做纯外观/中性大改，保留为后续有具体维护痛点时再拆；F13 的可选宿主验证脚本保持独立，不把其 harness 强行合并进 core；新增功能均补回归测试（当前 **270/270**、147 JS、pack 119）。
 - 0.2.0 将包含：0.1.1 的评审修复、paired abandon 恢复语义、DSH fork 创建锚点与 creation-anchor 分支、DSH paired 结果适配、面板可视化选项/差分编辑。
+
+## 21. 0.2.0 发布（2026-12-15）
+
+- 发布提交 `b93ab89 release: v0.2.0`；tag `v0.2.0`；GitHub release 已创建；npm `latest` → `0.2.0`（`alpha` 保持 `0.1.0-alpha.0`）。发布说明：评审修复、paired abandon、DSH fork/creation anchor/paired adapter、面板可视化编辑。
+- 发布前验证：**270/270** 测试、**147** JS 语法检查、**119** 文件 pack、`verify:package` 通过、`git diff --check` 通过。
