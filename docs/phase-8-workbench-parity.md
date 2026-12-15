@@ -33,3 +33,8 @@
 ## 只读边界
 
 离线实例本身是只读快照；DSH 实现同样不写账本、不执行改选。查看改选影响只显示依赖闭包与命令提示；右侧真实 fork 预览来自既有 core。改选/确认/回退/自动授权仍需独立可信入口。
+
+## 发布
+
+- 0.5.0：提交 `631a39d`，tag `v0.5.0`；GitHub release 与 npm `latest` 均为 0.5.0。
+- 全量验证：`npm test` 277/277、`npm run check` 154 JS、pack 126、`verify:package` ok。

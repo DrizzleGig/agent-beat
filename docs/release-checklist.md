@@ -68,3 +68,10 @@
 - 发布提交 `feb4a29 release: v0.4.0 - native DSH right-sidebar decision workbench`（GitHub API 对齐后远端提交 `66f4cab`）；tag `v0.4.0`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.4.0>。
 - npm：`agent-beat@0.4.0`，`latest` → `0.4.0`，`alpha` 保留 `0.1.0-alpha.0`。包含 DSH Client bundle、原生右侧边栏三栏决策工作台（树/详情/fork 影响预览/自动模式状态）以及 owner-only 只读 RPC。
 - 发布前验证：`npm test` **277/277**、`npm run check` **154 JS**、pack **125**、`verify:package` ok；实际 DSH desktop 点击头部“决策树”打开右侧栏并加载一次性账本数据，验证后已清理。
+
+## 10. 0.5.0 发布记录（2026-12-15）
+
+- 发布提交 `631a39d release: v0.5.0 - complete DSH workbench parity and guide-only entry`；tag `v0.5.0`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.5.0>。
+- npm：`agent-beat@0.5.0`，`latest` → `0.5.0`，`alpha` 保留 `0.1.0-alpha.0`。
+- 内容：对齐离线决策树实例的全部只读交互；删除头部“决策树”按钮及 slot 注册，只保留“开始”页指南卡片入口。
+- 发布前验证：`npm test` **277/277**、`npm run check` **154 JS**、pack **126**、`verify:package` ok；实际 DSH desktop 打开“开始”卡片后看到了三栏、搜索/文件筛选控件、原/改选路线对照、选项卡、文件/证据 hash、已回退徽标与预览错误安全文案。验证后已清理临时账本。
