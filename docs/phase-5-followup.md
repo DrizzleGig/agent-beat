@@ -107,3 +107,10 @@
 - 新增 [test/paired-recovery.test.js](test/paired-recovery.test.js)：独立 Node 子进程先 `beginPairedRollback` 写 prepared 日志，再调用真实 core `reviewRevert(..., fork:true)`，在 `ledger-committed` 阶段（count 2）执行 `process.exit(73)` 终止，模拟“文件交易已提交但 journal 尚未推进”的进程级崩溃窗口。
 - 父进程按现有恢复测试做法老化已死亡 worker 的 lock heartbeat，确认 `readLedger` 报 `RECOVERY_REQUIRED`，调用 `recoverProject` 得到 `committed`，然后确认 journal 仍为 `prepared`，调用 `resumePairedRollbackSimulation` 完成对话步骤：日志变为 `completed`、事务 id/revision 对上、账本 revision 不再变化（不重复回退文件），原文件字节恢复、新建文件消失。
 - 这是对既有 in-process prepared 窗口测试的独立进程/锁回收集成加固；没有新增生产 API 或修改核心锁。全量 `npm test` 由 263 增至 **264/264**；`npm run check` **147 JS**；`npm pack` 仍 120 文件。
+
+## 13. 第八轮（同日，发布后）：回退中性 CLI 拆分、跨平台 CI 与 POSIX 验证
+
+- 重新评估 CLI 拆分：没有修复缺陷，也没有性能收益，只带来中性的可维护性收益；按用户标准已回退 `src/cli/main.js` 到单文件实现并移除 `src/cli/io.js`、`src/cli/commands.js`。264/264 测试、145 JS 语法检查通过。
+- 新增 [.github/workflows/ci.yml](.github/workflows/ci.yml)：在 `windows-latest` 和 `ubuntu-latest` 上分别以 Node 20、24 运行 `npm ci`、`npm run check`、`npm test`，并在 windows-latest/Node 24 上运行 `npm run verify:package`。
+- GitHub Actions run `49528994062`（head `aa6cabb`）**成功**：四个矩阵任务全部 success，包含 `ubuntu-latest` 的 Node 20 与 Node 24 全量 264 项测试。开发计划中 POSIX 验证项据此勾选。
+- Node 20 的测试运行成功；CI 仅提示 actions runner 对 Node 20 action runtime 的弃用告警（不影响测试结果）。真实账号/模型/人工作业与作者三项真实任务体验验收仍是人工边界。

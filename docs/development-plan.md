@@ -129,7 +129,7 @@
 
 - [x] 0A、0B、本地 1A 与 1B 的测试全绿，Windows 上已分别运行 Node 20 和 24。
 - [x] 当前完整测试集在 Windows 上用 Node 20.20.2 与 24.22.1 各通过 255 项（2026-12-15，Phase 5 后重验）。
-- [ ] 在 POSIX 环境验证路径、锁和原始字节还原。每次进入下一阶段前重复运行全部测试。
+- [x] 在 POSIX 环境验证路径、锁和原始字节还原。2026-12-15 的 GitHub Actions CI 在 `ubuntu-latest` 与 `windows-latest` 上以 Node 20、24 运行全量测试（264/264）和语法检查（145 JS）均通过；`verify:package` 在 windows-latest/Node 24 通过（见 `.github/workflows/ci.yml`）。
 - [x] CLI、MCP、面板在同一项目看到相同的决策状态、证据与 revision。两个项目并行操作互不影响（Phase 3D B7：`test/panel-live.test.js` 的跨入口 smoke，MCP 提案/提问后 CLI 与认证面板读到同一 revision 2；另一项目仍 0）。
 - [x] 每个事务阶段都有故障注入记录，恢复后再次启动结果一致。只读隔离能诊断，不能直接覆盖异常数据（Phase 3D B9：`test/recovery.test.js` 现有 11 个崩溃点覆盖 `prepared`、`snapshot`、`staged`、`replacing` 0/1、`replaced-unlogged` 1/2、`artifact-replaced` 1/2、`ledger-committed`、`committed`；每个点验证恢复结果和再次 recover 的 `clean`）。
 - [x] 独立安装和运行无需其他插件。安装指南、架构、账本、策略、宿主、迁移与安全说明匹配已实现行为（Phase 3D B10 复核：`verify-package` 101 文件隔离安装、CLI init、Skill/面板/DSH 入口、10 个 MCP 工具、两条协议及 revision 0 全过；文档后续注记已同步）。
