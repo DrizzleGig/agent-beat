@@ -8,7 +8,7 @@ agent-beat is an independent open-source project inspired by [novel-beat](https:
 
 ## Try it
 
-Requires Node.js 20 or newer. The current full test suite passes on Windows with Node 20.20.2 and Node 24.22.1; POSIX has not been retested. A prerelease is published as `agent-beat@0.1.0-alpha.0` under the npm dist-tag `alpha` (`npm install -g agent-beat@alpha`); from the repository root in a local interactive terminal, run one of the examples. Each creates its own disposable project. It records decisions without installing drivers or editing your working project.
+Requires Node.js 20 or newer. The current release is `agent-beat@0.1.0` on npm (`npm install -g agent-beat`); the previous prerelease remains on the `alpha` dist-tag. CI runs the full suite on Windows and Ubuntu with Node 20 and 24; from the repository root in a local interactive terminal, run one of the examples. Each creates its own disposable project. It records decisions without installing drivers or editing your working project.
 
 ```powershell
 npm run demo
