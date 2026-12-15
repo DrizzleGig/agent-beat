@@ -40,6 +40,21 @@
         <p class="small muted">按当前范围提交一个结构化决定；它会成为新的待确认问题。提交前仍会要求输入确认短语，创建本身不会修改工作区文件。</p>
         <label class="small" for="create-json">决定 JSON（title、question、kind、options、evidence、paths 等）</label>
         <textarea id="create-json" rows="10" spellcheck="false"></textarea>
+        <details class="visual-editor" id="visual-editor">
+          <summary>可视化选项与差分编辑</summary>
+          <p class="small muted">编辑标题、问题、选项和每个选项的差分；点击“应用到 JSON”写入上方文本后，再点击“创建决定”并完成确认短语。未更换选项 id 时，其他 JSON 字段会保留。</p>
+          <div class="form-grid">
+            <label class="small" for="visual-title">标题<input id="visual-title" type="text"></label>
+            <label class="small" for="visual-question">问题<input id="visual-question" type="text"></label>
+            <label class="small" for="visual-kind">类型<input id="visual-kind" type="text" placeholder="other"></label>
+          </div>
+          <div id="visual-options"></div>
+          <div class="preview-actions">
+            <button id="visual-add-option" class="ghost" type="button">添加选项</button>
+            <button id="visual-load" class="ghost" type="button">从 JSON 载入</button>
+            <button id="visual-apply" class="ghost" type="button">应用到 JSON</button>
+          </div>
+        </details>
         <div class="preview-actions">
           <button id="create-btn" class="ghost" type="button">创建决定</button>
           <button id="create-template" class="ghost" type="button">恢复模板</button>

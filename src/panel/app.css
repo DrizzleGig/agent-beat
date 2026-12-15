@@ -92,6 +92,13 @@ section h3 { font-size: 16px; margin-bottom: 11px; }
 .write-box summary { cursor: pointer; font-weight: 600; }
 .write-box p { margin: 10px 0; }
 .write-box label { display: block; }
+.visual-editor { margin: 10px 0; padding: 10px 12px; border: 1px solid #d9e3df; border-radius: 8px; }
+.visual-editor summary { cursor: pointer; font-weight: 600; }
+.visual-option { border-top: 1px solid #d9e3df; margin-top: 10px; padding-top: 10px; }
+.visual-option:first-child { border-top: 0; }
+.visual-change { border-top: 1px dashed #d9e3df; margin-top: 8px; padding-top: 8px; }
+.visual-option .preview-actions { margin: 6px 0; }
+.visual-editor input[type='checkbox'] { width: auto; accent-color: #0c8777; }
 textarea, input[type='text'] {
   width: 100%; box-sizing: border-box; border: 1px solid #ccd9d4; background: #fafcfa;
   border-radius: 8px; padding: 9px 11px; font: inherit; color: inherit;

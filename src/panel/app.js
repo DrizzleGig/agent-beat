@@ -394,6 +394,183 @@ function planTemplate() {
   }, null, 2) + '\n';
 }
 
+function visualField(labelText, field, value = '') {
+  const label = create('label', 'small');
+  label.append(document.createTextNode(labelText));
+  const input = create('input');
+  input.type = 'text';
+  input.dataset.field = field;
+  input.value = value ?? '';
+  label.append(input);
+  return label;
+}
+
+function visualCheck(labelText, field, checked) {
+  const label = create('label', 'small');
+  const input = create('input');
+  input.type = 'checkbox';
+  input.dataset.field = field;
+  input.checked = checked === true;
+  label.append(input, document.createTextNode(' ' + labelText));
+  return label;
+}
+
+function visualScalarText(value) {
+  if (typeof value === 'string') return value;
+  if (value === null) return 'null';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return value === undefined ? '' : String(value);
+}
+
+function visualValue(text) {
+  const trimmed = String(text).trim();
+  if (!trimmed) return '';
+  try { return JSON.parse(trimmed); } catch { return text; }
+}
+
+function visualChangeRow(change = {}) {
+  const row = create('div', 'visual-change');
+  row.dataset.role = 'change';
+  const grid = add(row, 'div', 'form-grid');
+  grid.append(
+    visualField('实体', 'entity', change.entity ?? ''),
+    visualField('键', 'key', change.key ?? ''),
+    visualField('原值（JSON 或文本）', 'from', visualScalarText(change.from)),
+    visualField('新值（JSON 或文本）', 'to', visualScalarText(change.to)),
+    visualField('依据 id（可选）', 'evidenceId', change.evidenceId ?? ''),
+  );
+  const actions = add(row, 'div', 'preview-actions');
+  const remove = add(actions, 'button', 'ghost', '移除差分');
+  remove.type = 'button';
+  remove.dataset.action = 'remove-change';
+  return row;
+}
+
+function visualOptionRow(option = {}) {
+  const row = create('div', 'visual-option');
+  row.dataset.role = 'option';
+  const grid = add(row, 'div', 'form-grid');
+  grid.append(
+    visualField('选项 id', 'id', option.id ?? ''),
+    visualField('标签', 'label', option.label ?? ''),
+    visualField('动作', 'action', option.action ?? ''),
+    visualField('推荐理由（可选）', 'recommendationReason', option.recommendationReason ?? ''),
+    visualField('维持现状理由（可选）', 'noChangeReason', option.noChangeReason ?? ''),
+  );
+  const flags = add(row, 'div', 'preview-actions');
+  flags.append(
+    visualCheck('推荐', 'recommended', option.recommended === true),
+    visualCheck('保持现状', 'statusQuo', option.statusQuo === true),
+  );
+  const changes = add(row, 'div');
+  changes.dataset.role = 'changes';
+  for (const change of option.changes ?? []) changes.append(visualChangeRow(change));
+  const actions = add(row, 'div', 'preview-actions');
+  const addChange = add(actions, 'button', 'ghost', '添加差分');
+  addChange.type = 'button';
+  addChange.dataset.action = 'add-change';
+  const remove = add(actions, 'button', 'ghost', '移除选项');
+  remove.type = 'button';
+  remove.dataset.action = 'remove-option';
+  return row;
+}
+
+function renderVisualOptions(options) {
+  const target = $('visual-options');
+  clear(target);
+  const list = Array.isArray(options) && options.length ? options : [{}];
+  for (const option of list) target.append(visualOptionRow(option));
+}
+
+function loadVisualFromJson({ silent = false } = {}) {
+  let data;
+  try {
+    data = JSON.parse($('create-json').value);
+  } catch {
+    if (!silent) window.alert('决定 JSON 不是合法 JSON，无法载入可视化编辑。');
+    return false;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    if (!silent) window.alert('决定 JSON 必须是一个对象。');
+    return false;
+  }
+  $('visual-title').value = data.title ?? '';
+  $('visual-question').value = data.question ?? '';
+  $('visual-kind').value = data.kind ?? 'other';
+  renderVisualOptions(data.options);
+  return true;
+}
+
+function readVisualOptions() {
+  const options = [];
+  for (const row of $('visual-options').querySelectorAll('[data-role="option"]')) {
+    const field = name => row.querySelector(`:scope > .form-grid [data-field="${name}"]`);
+    const option = {
+      id: field('id')?.value.trim() ?? '',
+      label: field('label')?.value.trim() ?? '',
+      action: field('action')?.value.trim() ?? '',
+    };
+    if (!option.id || !option.label || !option.action) {
+      window.alert('每个选项都需要填写 id、标签和动作。');
+      return null;
+    }
+    if (row.querySelector(':scope > .preview-actions [data-field="recommended"]').checked) option.recommended = true;
+    const recommendationReason = field('recommendationReason')?.value.trim() ?? '';
+    if (recommendationReason) option.recommendationReason = recommendationReason;
+    if (row.querySelector(':scope > .preview-actions [data-field="statusQuo"]').checked) {
+      option.statusQuo = true;
+      const noChangeReason = field('noChangeReason')?.value.trim() ?? '';
+      if (noChangeReason) option.noChangeReason = noChangeReason;
+      option.changes = [];
+    } else {
+      option.changes = [...row.querySelectorAll('[data-role="change"]')].map(change => {
+        const get = name => change.querySelector(`[data-field="${name}"]`)?.value ?? '';
+        const entry = {
+          entity: get('entity').trim(), key: get('key').trim(),
+          from: visualValue(get('from')), to: visualValue(get('to')),
+        };
+        const evidenceId = get('evidenceId').trim();
+        if (evidenceId) entry.evidenceId = evidenceId;
+        return entry;
+      }).filter(entry => entry.entity || entry.key || entry.to !== '' || entry.from !== '');
+      if (!option.changes.length) {
+        window.alert('非“保持现状”的选项至少需要一条结构化差分。');
+        return null;
+      }
+    }
+    options.push(option);
+  }
+  if (!options.length) {
+    window.alert('至少需要一个选项。');
+    return null;
+  }
+  return options;
+}
+
+function applyVisualToJson() {
+  let current;
+  try {
+    current = JSON.parse($('create-json').value);
+  } catch {
+    current = {};
+  }
+  if (!current || typeof current !== 'object' || Array.isArray(current)) current = {};
+  const options = readVisualOptions();
+  if (!options) return;
+  const previous = new Map((Array.isArray(current.options) ? current.options : [])
+    .map(option => [option.id, option]));
+  const merged = options.map(option => {
+    const old = previous.get(option.id);
+    return old ? { ...old, ...option } : option;
+  });
+  current.title = $('visual-title').value.trim();
+  current.question = $('visual-question').value.trim();
+  current.kind = $('visual-kind').value.trim() || 'other';
+  current.options = merged;
+  $('create-json').value = JSON.stringify(current, null, 2) + '\n';
+  $('note').textContent = '已从可视化表单更新决定 JSON；仍需点击“创建决定”并输入确认短语。';
+}
+
 async function submitMutation(path, body, label) {
   if (applying || !snapshot) return null;
   applying = true;
@@ -1038,10 +1215,30 @@ $('refresh').addEventListener('click', async () => {
 $('rotate').addEventListener('click', rotateSession);
 $('health').addEventListener('click', checkHealth);
 $('create-btn').addEventListener('click', () => { void createDecisionFromPanel(); });
-$('create-template').addEventListener('click', () => { $('create-json').value = planTemplate(); });
+$('create-template').addEventListener('click', () => {
+  $('create-json').value = planTemplate();
+  loadVisualFromJson({ silent: true });
+});
+$('visual-load').addEventListener('click', () => { loadVisualFromJson(); });
+$('visual-apply').addEventListener('click', applyVisualToJson);
+$('visual-add-option').addEventListener('click', () => {
+  $('visual-options').append(visualOptionRow({ id: 'opt-' + ($('visual-options').children.length + 1) }));
+});
+$('visual-options').addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  if (button.dataset.action === 'add-change') {
+    button.closest('[data-role="option"]').querySelector('[data-role="changes"]').append(visualChangeRow());
+  } else if (button.dataset.action === 'remove-change') {
+    button.closest('[data-role="change"]').remove();
+  } else if (button.dataset.action === 'remove-option') {
+    button.closest('[data-role="option"]').remove();
+  }
+});
 $('grant-btn').addEventListener('click', () => { void grantAutoFromPanel(); });
 $('revoke-auto-btn').addEventListener('click', () => { void revokeAutoFromPanel(); });
 if (!$('create-json').value) $('create-json').value = planTemplate();
+loadVisualFromJson({ silent: true });
 $('search').addEventListener('input', () => {
   if (!snapshot) return;
   renderRoutes();

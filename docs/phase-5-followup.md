@@ -140,3 +140,9 @@
 - **恢复语义 F-03**：`abandonPairedRollback` 仅允许放弃 `prepared`/`failed` 且 ledger 无对应 committed revert transaction 的记录；删除该记录后可安全重试同一确定性操作编号。CLI 新增 `paired --abandon --id <rollbackId>`，列出 prepared/failed 记录时给出提示。新增 journal/CLI 回归测试。
 - **DSH fork 决定创建锚点**：`executeDshBranch` 在 core revert transaction 确认后，用源锚点 session/eventSeq/tool/callId 为 `forkDecisionId` 记录 `creationAnchors`，补足 fork 决定没有 `beat_plan` 调用来源的缺口；`test/dsh-branch.test.js` 增加断言。
 - 当前工作树验证：`npm test` **268/268**、`npm run check` **146 JS**、pack 118、verify-package ok。其余 0.2.0 项仍待继续。
+
+## 18. 0.2.0 开发中：面板可视化选项与差分编辑
+
+- `src/panel/live.html` 新增“可视化选项与差分编辑”区域：标题/问题/类型输入、选项行（id、标签、动作、推荐、保持现状、理由）及每个选项的差分行（实体、键、from、to、证据 id），可添加/移除选项与差分；“从 JSON 载入”“应用到 JSON”在表单与既有 JSON 之间转换。
+- `src/panel/app.js` 新增可视化表单构建/校验/合并逻辑：非保持现状选项要求至少一条差分，选项 id 不变时保留原 JSON 中其他字段（costs/outcomes 等）；应用后仍走既有“创建决定”确认短语与服务器校验，不绕过任何权限边界。
+- `src/panel/app.css` 增加可视化编辑器样式。既有 `verify:panel-ui` 与 `verify:panel-ui-writes` 浏览器检查通过；全量 268/268 测试、146 JS、pack/verify-package 通过。
