@@ -56,3 +56,9 @@
 - 发布提交 `b93ab89 release: v0.2.0`；tag `v0.2.0`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.2.0>。
 - npm：`agent-beat@0.2.0`，`latest` → `0.2.0`，`alpha` 保留 `0.1.0-alpha.0`。npm 授权页曾过期一次，重试后由用户完成 Security Key；registry 最终可见 0.2.0。
 - 发布前验证：`npm test` 270/270、`npm run check` 147 JS、pack 119、`verify:package` ok。包含 0.1.1 评审修复、paired abandon 恢复语义、DSH fork 创建锚点/creation-anchor 分支/paired 结果适配、面板可视化选项与差分编辑。
+
+## 8. 0.3.0 发布记录（2026-12-15）
+
+- 发布提交 `4f2a0c0 release: v0.3.0 - native DSH tools, bundled skill and decision tree view`；tag `v0.3.0`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.3.0>。
+- npm：`agent-beat@0.3.0`，`latest` → `0.3.0`，`alpha` 保留 `0.1.0-alpha.0`。包括 DSH 原生十个 `beat_*` 工具、随 bundle 自动注册的 Skill、`/agent-beat tree` 只读决策树/自动模式视图；不再需要逐项目 MCP 配置或手工复制 Skill。
+- 发布前验证：`npm test` **274/274**、`npm run check` **150 JS**、pack **121**、`verify:package` ok；桌面 profile reload 后工具列表/Skill 目录实际出现 agent-beat 能力，无需 MCP 行。

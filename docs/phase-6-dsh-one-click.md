@@ -29,3 +29,7 @@
 - 原生工具只在已初始化 `.agent-beat/ledger.json` 的项目中工作；未初始化时明确拒绝并提示 `agent-beat init`，不会替换外部目录或自动初始化。
 - 本次真实 DSH 进程只验证 bundle 重载、工具注册与 Skill 目录；工具行为由临时项目单元测试验证。真实模型/真人体验仍不属于本次已验证范围。
 - 旧 MCP 配置如仍存在，其工具名经 DSH 命名空间为 `mcp__agentbeat__beat_*`，与原生 `beat_*` 不冲突；可在后续迁移期保留。
+
+## 发布
+
+- 提交 `4f2a0c0 release: v0.3.0`，tag `v0.3.0`，GitHub release 与 npm `latest` 均为 0.3.0。
