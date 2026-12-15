@@ -16,9 +16,11 @@ import { after as afterBytes, answer, choose, setup } from '../scripts/fixture.j
 function fakeContext(cwd, overrides = {}) {
   const handlers = {};
   const guards = [];
+  const registeredTools = [];
   return {
     handlers,
     guards,
+    registeredTools,
     get(name) {
       if (Object.hasOwn(overrides, name)) return overrides[name];
       return name === 'workingDirectory' ? { get: () => cwd } : undefined;
@@ -26,6 +28,10 @@ function fakeContext(cwd, overrides = {}) {
     tools: {
       guard(handler) {
         guards.push(handler);
+        return () => {};
+      },
+      register(tool) {
+        registeredTools.push(tool);
         return () => {};
       },
     },

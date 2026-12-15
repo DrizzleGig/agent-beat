@@ -2,6 +2,7 @@
 // No tool accepts a root, writes files, confirms a decision, executes a
 // revert, or manages locks/ledgers directly.
 import { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import { artifactOperation } from '../core/artifacts.js';
 import { compileLedgerContext } from '../core/compile.js';
 import {
@@ -525,6 +526,31 @@ const TOOLS = [
 
 export function createService(binding, version = '0.0.0') {
   return { binding, version };
+}
+
+/**
+ * Host-neutral catalog for adapters that register agent-beat's tools natively
+ * (DSH). The JSON Schema is projected from the same strict Zod inputs used by
+ * the MCP boundary; invocation still re-parses with the original schema.
+ */
+export function toolCatalog() {
+  return TOOLS.map(tool => {
+    const parameters = z.toJSONSchema(tool.schema, { io: 'input' });
+    delete parameters.$schema;
+    return {
+      name: tool.name, description: tool.description,
+      annotations: tool.annotations, parameters,
+    };
+  });
+}
+
+/** Run one catalog tool through the exact MCP handler and input validation. */
+export async function invokeTool(service, name, rawArgs) {
+  const tool = TOOLS.find(item => item.name === name);
+  if (!tool) fail('INVALID_INPUT', '未知的 agent-beat 工具');
+  const parsed = tool.schema.safeParse(rawArgs ?? {});
+  if (!parsed.success) fail('INVALID_INPUT', '输入不符合工具参数约束');
+  return tool.run(service)(parsed.data);
 }
 
 export function buildServer(service) {

@@ -24,6 +24,7 @@ import {
   claimDshArtifactLease, recordDshAnchor, recordDshCreationAnchor, releaseDshArtifactLease,
 } from './anchors.js';
 import { registerDshBranchCommand } from './command.js';
+import { createDshSkillRegistration, createDshToolDefinitions } from './tools.js';
 
 export const inject = ['tools'];
 
@@ -555,6 +556,9 @@ export function createHostAdapter(ctx, config = {}) {
 
 export function apply(ctx, config = {}) {
   const adapter = createHostAdapter(ctx, config);
+  for (const definition of createDshToolDefinitions(adapter.projectForAgent)) {
+    ctx.tools.register(definition);
+  }
   ctx.tools.guard(adapter.guard);
   ctx.on('tools/pre-execute', adapter.preExecute);
   ctx.on('tools/post-execute', adapter.postExecute);
@@ -563,11 +567,27 @@ export function apply(ctx, config = {}) {
     const commands = (typeof serviceCtx?.get === 'function' ? serviceCtx.get('commands') : undefined) ??
       serviceCtx?.commands;
     if (!commands || typeof commands.register !== 'function') return;
-    registerDshBranchCommand(commands, { ctx, projectForAgent: adapter.projectForAgent });
+    registerDshBranchCommand(commands, {
+      ctx, projectForAgent: adapter.projectForAgent, scopeId: adapter.options.scopeId,
+    });
   };
   if (typeof ctx.inject === 'function') {
     ctx.inject(['commands'], installCommand);
+    ctx.inject(['skills'], installSkill);
   } else {
     installCommand(ctx);
+    installSkill(ctx);
+  }
+}
+
+function installSkill(serviceCtx) {
+  const skills = (typeof serviceCtx?.get === 'function' ? serviceCtx.get('skills') : undefined) ??
+    serviceCtx?.skills;
+  if (!skills || typeof skills.register !== 'function') return;
+  try {
+    const registration = createDshSkillRegistration();
+    if (registration) skills.register(registration);
+  } catch {
+    // A malformed packaged skill must not disable the write gate or native tools.
   }
 }
