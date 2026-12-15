@@ -26,6 +26,10 @@ export const DECISION_STATUSES = Object.freeze(Object.values(DECISION_STATUS));
 
 export const RISKS = Object.freeze(['low', 'medium', 'high', 'critical']);
 
+// How much of the decision-point handoff is automatic. This is a per-scope
+// user setting; the core never lets a model set or widen it.
+export const PARTICIPATION_MODES = Object.freeze(['auto', 'critical', 'every']);
+
 export const ACTIONS = Object.freeze(['auto', 'log', 'ask', 'gate']);
 
 export const KINDS = Object.freeze([
@@ -308,6 +312,7 @@ export function emptyLedger({ name, root, domain = 'code', now = nowIso() } = {}
       allowFreeText: true,
       failOpen: true,
     },
+    participation: { modeByScope: {} },
     scopes: [{ id: 'default', title: 'Default', status: 'active', createdAt: now }],
     decisions: [],
     facts: [],
@@ -428,6 +433,14 @@ function checkLedger(data, verifyHash) {
   assertArray(data.scopes, 'scopes');
   if (data.scopes.length === 0) fail('LEDGER_CORRUPT', 'scopes 不能为空');
   const scopes = assertUniqueIds(data.scopes, 'scopes');
+  if (data.participation !== undefined) {
+    if (!isPlainObject(data.participation) || !isPlainObject(data.participation.modeByScope)) {
+      fail('LEDGER_CORRUPT', 'participation.modeByScope 必须是对象');
+    }
+    for (const [scopeId, mode] of Object.entries(data.participation.modeByScope)) {
+      requireRecord(scopes.has(scopeId) && PARTICIPATION_MODES.includes(mode), '参与模式配置非法');
+    }
+  }
 
   for (const field of ['decisions', 'facts', 'obligations', 'artifacts', 'requests', 'transactions', 'audit']) {
     assertArray(data[field], field);

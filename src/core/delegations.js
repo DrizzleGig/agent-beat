@@ -8,6 +8,7 @@ import { evaluateGate } from './policy.js';
 import { pathKey, projectPathsForDecision } from './paths.js';
 import { pathRisk } from '../domains/code/operations.js';
 import { LOCAL_CONFIRMERS } from './timeline.js';
+import { classifyDecisionPoint, getParticipationMode, modeRequiresUser } from './decision-points.js';
 
 const DURATION = 30 * 60_000;
 const MAX_CHOICES = 5;
@@ -82,6 +83,11 @@ export async function authorizeAuto(root, { scopeId = 'default', kind, paths, en
 }
 
 export function matchGrant(ledger, decision) {
+  const mode = getParticipationMode(ledger, decision.scopeId);
+  if (mode === 'every') return { applied: false, reason: 'MODE_EVERY' };
+  if (modeRequiresUser(mode, classifyDecisionPoint(decision))) {
+    return { applied: false, reason: 'MODE_CRITICAL' };
+  }
   const grant = activeGrant(ledger, decision.scopeId);
   const manual = reason => ({ applied: false, reason });
   if (!grant) return manual('NO_ACTIVE_GRANT');

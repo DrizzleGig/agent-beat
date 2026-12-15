@@ -21,6 +21,16 @@ window.__ModuleLoader__.load({
       '.ab-button{border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:3px 8px;font:inherit;cursor:pointer}',
       '.ab-button:hover{border-color:var(--dsw-alias-brand-primary)}',
       '.ab-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);padding:7px 9px;margin-bottom:8px}',
+      '.ab-modebar{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;width:100%;padding-top:4px;border-top:1px solid var(--dsw-alias-border-l1)}',
+      '.ab-modebar select{max-width:180px}',
+      '.ab-point{display:inline-block;border-radius:999px;padding:0 5px;font-size:10px;line-height:1.7;border:1px solid var(--dsw-alias-border-l2);white-space:nowrap}',
+      '.ab-point-critical{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}',
+      '.ab-point-material{border-color:var(--dsw-alias-state-warning-primary);color:var(--dsw-alias-state-warning-primary)}',
+      '.ab-point-routine{color:var(--dsw-alias-label-secondary)}',
+      '.ab-pointbox{border-radius:8px;padding:6px 8px;margin:7px 0;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}',
+      '.ab-takeover{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid var(--dsw-alias-brand-primary);border-radius:8px;padding:6px 8px;margin:6px 0}',
+      '.ab-confirm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px dashed var(--dsw-alias-brand-primary);border-radius:8px;padding:6px 8px;margin:6px 0;background:var(--dsw-alias-bg-layer-2)}',
+      '.ab-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap}',
       '.ab-grid{display:grid;grid-template-columns:minmax(130px,.9fr) minmax(190px,1.55fr) minmax(160px,1fr);gap:8px;align-items:start}',
       '@media(max-width:1100px){.ab-grid{grid-template-columns:1fr}}',
       '.ab-card{min-width:0;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);padding:8px}',
@@ -105,6 +115,10 @@ window.__ModuleLoader__.load({
         const [showImpact, setShowImpact] = useState(false);
         const [preview, setPreview] = useState(null);
         const [previewError, setPreviewError] = useState('');
+        const [confirmChoice, setConfirmChoice] = useState(null);
+        const [mutationNotice, setMutationNotice] = useState('');
+        const [mutationError, setMutationError] = useState('');
+        const [busy, setBusy] = useState(false);
 
         useEffect(() => {
           const controller = new AbortController();
@@ -150,6 +164,8 @@ window.__ModuleLoader__.load({
 
         useEffect(() => {
           setShowImpact(false);
+          setConfirmChoice(null);
+          setMutationError('');
         }, [selected]);
 
         useEffect(() => {
@@ -198,14 +214,56 @@ window.__ModuleLoader__.load({
           setSelected(id);
         }
 
+        async function changeMode(nextMode) {
+          if (!snapshot || busy || nextMode === snapshot.participation?.mode) return;
+          setBusy(true);
+          setMutationError('');
+          setMutationNotice('');
+          try {
+            const result = await connection.rpc.call(CHANNEL, 'set-participation', {
+              sessionId, scopeId: snapshot.scopeId, mode: nextMode, expectedRevision: snapshot.revision,
+            });
+            if (!result.ok) throw new Error(result.error?.message || '无法切换参与方式');
+            const nextLabel = (snapshot.participation?.modes ?? [])
+              .find(item => item.id === nextMode)?.label ?? nextMode;
+            setMutationNotice(`参与方式已切换为「${nextLabel}」；只影响之后的决策点。`);
+            setRefresh(value => value + 1);
+          } catch (error) {
+            setMutationError(error?.message || '无法切换参与方式');
+          } finally {
+            setBusy(false);
+          }
+        }
+
+        async function confirmOption() {
+          if (!confirmChoice || busy) return;
+          setBusy(true);
+          setMutationError('');
+          setMutationNotice('');
+          try {
+            const result = await connection.rpc.call(CHANNEL, 'confirm-option', {
+              sessionId, decisionId: confirmChoice.decisionId, optionId: confirmChoice.optionId,
+              expectedRevision: confirmChoice.revision,
+            });
+            if (!result.ok) throw new Error(result.error?.message || '确认失败');
+            setMutationNotice(`已记录人工选择：${result.value.chosen?.label ?? confirmChoice.label}。`);
+            setConfirmChoice(null);
+            setRefresh(value => value + 1);
+          } catch (error) {
+            setMutationError(error?.message || '确认失败');
+          } finally {
+            setBusy(false);
+          }
+        }
+
         const selectedDecision = byId.get(selected) ?? null;
         const header = h('div', { className: 'ab-titlebar', key: 'header' }, [
           h('div', { key: 'title' }, [
             h('div', { className: 'ab-title', key: 'name' }, 'Agent Beat 决策工作台'),
             h('div', { className: 'ab-sub', key: 'sub' },
               snapshot
-                ? `${snapshot.project.name} · 只读快照 · r${snapshot.revision}`
-                : '只读决策树与影响预览'),
+                ? `${snapshot.project.name} · 决策点工作台 · r${snapshot.revision}`
+                : '决策树与决策点交接'),
           ]),
           h('button', {
             type: 'button', className: 'ab-button', key: 'refresh',
@@ -221,6 +279,10 @@ window.__ModuleLoader__.load({
         }
 
         const auto = snapshot.auto;
+        const participation = snapshot.participation ?? {
+          mode: 'auto', label: '全自动（授权内）', description: '', modes: [],
+        };
+        const waitingCount = snapshot.decisions.filter(item => item.handoff?.waiting).length;
         const autoText = auto.active
           ? `自动模式：开启 · ${auto.kind} · 剩余 ${auto.remaining} 次 · 到期 ${auto.expiresAt} · ${auto.entity}.${auto.key}`
           : '自动模式：未开启（授权只能从独立本地终端或已认证面板授予）';
@@ -237,6 +299,19 @@ window.__ModuleLoader__.load({
                 onChange: event => { setScope(event.target.value); },
               }, snapshot.scopes.map(item => h('option', { key: item.id, value: item.id }, item.title ?? item.id))),
             ]) : h('span', { key: 'scope', className: 'ab-sub' }, `范围 ${snapshot.scopeId}`),
+          h('div', { key: 'modebar', className: 'ab-modebar' }, [
+            h('span', { key: 'mode-label', className: 'ab-card-title', style: { margin: 0 } }, '参与方式'),
+            h('select', {
+              key: 'mode', className: 'ab-button', value: participation.mode, disabled: busy,
+              'aria-label': '选择哪些决策点交给你', onChange: event => changeMode(event.target.value),
+            }, participation.modes.map(item => h('option', {
+              key: item.id, value: item.id, title: item.description,
+            }, item.label))),
+            h('span', { key: 'mode-description', className: 'ab-sub' }, participation.description),
+            h('span', { key: 'waiting', className: 'ab-tag ab-tag-chosen' }, `等待你决定 ${waitingCount} 个`),
+          ]),
+          mutationNotice ? h('div', { key: 'mutation-notice', className: 'ab-sub', role: 'status' }, mutationNotice) : null,
+          mutationError ? h('div', { key: 'mutation-error', className: 'ab-error', role: 'alert' }, mutationError) : null,
         ]);
 
         const treeRows = filtered.map(decision => {
@@ -253,9 +328,14 @@ window.__ModuleLoader__.load({
               h('div', { key: 'line', className: 'ab-node-line' }, [
                 h('span', { key: 'id' }, decision.id),
                 h('span', { key: 'origin' }, decision.status === 'superseded' ? '原路线' : originText(decision)),
+                decision.point ? h('span', {
+                  key: 'point', className: `ab-point ab-point-${decision.point.level}`,
+                  title: decision.point.reasons.join('；'),
+                }, decision.point.label) : null,
               ]),
               h('span', { key: 'title', className: 'ab-node-title' }, displayTitle(decision)),
-              h('span', { key: 'answer', className: 'ab-sub' }, chosenLabel(decision) || STATUS[decision.status]),
+              h('span', { key: 'answer', className: 'ab-sub' },
+                decision.handoff?.waiting ? '交给你决定' : (chosenLabel(decision) || STATUS[decision.status])),
             ]),
           ]);
         });
@@ -284,6 +364,8 @@ window.__ModuleLoader__.load({
         if (selectedDecision) {
           const n = selectedDecision;
           const chosen = n.chosen;
+          const isOpen = ['proposed', 'asked', 'answered'].includes(n.status);
+          const point = n.point;
           const options = [...n.options];
           if (!chosen?.optionId && (chosen?.customText || chosen?.label)) {
             options.push({
@@ -307,6 +389,14 @@ window.__ModuleLoader__.load({
               h('span', { key: 'scope', style: { marginLeft: 'auto' } }, n.scopeId),
             ]),
             h('h2', { key: 'question', style: { fontSize: '18px', margin: '8px 0', overflowWrap: 'anywhere' } }, n.question),
+            point ? h('div', { key: 'point', className: `ab-pointbox ab-pointbox-${point.level}` }, [
+              h('div', { key: 'head', className: 'ab-node-line' }, [
+                h('strong', { key: 'label' }, point.label),
+                h('span', { key: 'handoff', className: 'ab-tag' }, n.handoff?.label ?? '交给你决定'),
+              ]),
+              h('div', { key: 'why', className: 'ab-row ab-sub' }, `为什么是决策点：${point.reasons.join('；')}`),
+              n.handoff?.reason ? h('div', { key: 'handoff-reason', className: 'ab-row ab-sub' }, n.handoff.reason) : null,
+            ]) : null,
             n.dependsOn.length ? h('div', { key: 'deps', className: 'ab-node-line' }, [
               h('span', { key: 'label' }, '依赖'),
               ...n.dependsOn.map(id => byId.has(id)
@@ -342,6 +432,22 @@ window.__ModuleLoader__.load({
               ]),
             ]) : null,
             h('h3', { key: 'choice-title', className: 'ab-card-title', style: { marginTop: '10px' } }, '当时的选择'),
+            isOpen ? h('div', { key: 'takeover', className: 'ab-takeover' }, [
+              h('strong', { key: 'title' }, `这个${point?.label ?? '决策点'}交给你来决定`),
+              h('span', { key: 'hint', className: 'ab-sub' }, '选择一个候选并确认；确认后记录为人工选择。'),
+              confirmChoice?.decisionId === n.id ? h('div', { key: 'confirm', className: 'ab-confirm' }, [
+                h('strong', { key: 'question' }, `确认选择「${confirmChoice.label}」？`),
+                h('span', { key: 'warning' }, '提交后会把该决策点记为人工选择。'),
+                h('button', {
+                  key: 'ok', type: 'button', className: 'ab-button', disabled: busy,
+                  onClick: confirmOption,
+                }, busy ? '提交中…' : '确认提交'),
+                h('button', {
+                  key: 'no', type: 'button', className: 'ab-button', disabled: busy,
+                  onClick: () => setConfirmChoice(null),
+                }, '取消'),
+              ]) : null,
+            ]) : null,
             ...options.map(option => {
               const used = option.id === chosen?.optionId || option.custom === true || option.id === chosen?.label;
               return h('div', {
@@ -362,6 +468,18 @@ window.__ModuleLoader__.load({
                 ...(option.changes ?? []).map((change, index) => h('code', {
                   key: `change-${index}`, className: 'ab-code',
                 }, `${change.entity ? `${change.entity}.` : ''}${change.key}   ${JSON.stringify(change.from)} → ${JSON.stringify(change.to)}`)),
+                isOpen ? h('div', { key: 'pick', style: { marginTop: '5px' } },
+                  h('button', {
+                    type: 'button', className: 'ab-button', disabled: busy,
+                    onClick: () => {
+                      setConfirmChoice({
+                        decisionId: n.id, optionId: option.id, label: option.label,
+                        revision: snapshot.revision,
+                      });
+                      setMutationError('');
+                      setMutationNotice('');
+                    },
+                  }, '选择并确认')) : null,
               ]);
             }),
             h('h3', { key: 'out-title', className: 'ab-card-title', style: { marginTop: '10px' } }, '文件与依据'),
@@ -385,7 +503,7 @@ window.__ModuleLoader__.load({
               : null,
             h('hr', { key: 'rule', className: 'ab-rule' }),
             h('div', { key: 'footer', className: 'ab-node-line' }, [
-              h('p', { key: 'readonly', className: 'ab-sub', style: { margin: 0 } }, '只读快照，浏览不会改动项目。'),
+              h('p', { key: 'readonly', className: 'ab-sub', style: { margin: 0 } }, '浏览和搜索不会改动账本；只有明确确认一个候选才会写入决定。'),
               n.status === 'committed' && /^d-\d+$/.test(n.id) ? h('button', {
                 key: 'impact', type: 'button', className: 'ab-button',
                 'aria-expanded': showImpact,
@@ -443,7 +561,7 @@ window.__ModuleLoader__.load({
               h('h3', { className: 'ab-card-title', key: 'title' }, '影响预览 · fork'),
               impactBody,
               h('div', { key: 'hint', className: 'ab-sub', style: { marginTop: '8px' } },
-                '只读工作台：点击节点只切换视图；修改选择、确认、回退和自动授权仍通过受信任入口执行。'),
+                '工作台可切换参与方式并确认当前决策点的候选方案；自定义回答、回退和自动授权仍在独立本地入口执行。'),
             ]),
           ]),
         ]);
@@ -451,7 +569,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'connection'],
+      inject: ['slots', 'sidebarRightTabs', 'connection'],
       apply(ctx) {
         const connection = ctx.get('connection') ?? ctx.connection;
         const Workbench = createWorkbench(connection);
@@ -464,7 +582,7 @@ window.__ModuleLoader__.load({
           guide: [{
             id: 'tree', order: 80,
             title: () => 'Agent Beat 决策树',
-            description: () => '自动模式状态、决策树、决定详情与影响预览',
+            description: () => '参与方式、决策点交接、决策树与影响预览',
           }],
         }), 'agent-beat: workbench tab');
 

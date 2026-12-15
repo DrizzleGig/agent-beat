@@ -323,6 +323,8 @@ The `.git` metadata guard responds to repeated reports of `HEAD`/`config`/`index
 
 The core tests still need no MCP SDK. See the [baseline](docs/phase-0-review.md), [0A concurrency report](docs/phase-0a-report.md), [0B and 1A results](docs/phase-1a-report.md), [1B results](docs/phase-1b-report.md) and [1C MCP report](docs/phase-1c-report.md).
 
+Unreleased after 0.5.0: [Phase 9](docs/phase-9-decision-points.md) realigns the workbench around **decision-point design**. Each recorded decision gets a derived critical/material/routine decision-point level and a handoff reason; a per-scope participation mode (`全自动（授权内）` / `关键处询问` / `逐项确认`) decides which future decision points may be auto-resolved and which are handed to the user. The DSH right-sidebar workbench shows the mode, waiting count, decision-point reasons and handoff state, and can select and confirm an existing option for an open decision point through an owner-only RPC (`dsh-client` receipt). Custom answers, original-conversation anchors, revert and continue-from-here are still missing from the sidebar; the local panel and CLI paths remain. The [Phase 9 audit](docs/phase-9-decision-points.md) lists those gaps explicitly.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

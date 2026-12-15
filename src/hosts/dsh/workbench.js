@@ -5,6 +5,11 @@ import { activeGrant } from '../../core/delegations.js';
 import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
 import { bindProject } from '../../core/project.js';
+import { reviewDecision } from '../../core/requests.js';
+import { OPEN_DECISION_STATUSES, PARTICIPATION_MODES } from '../../core/schema.js';
+import {
+  classifyDecisionPoint, handoffView, participationView, setParticipationMode,
+} from '../../core/decision-points.js';
 import { panelRevertPreview } from '../../panel/preview.js';
 import { safeCode } from '../host-errors.js';
 
@@ -56,8 +61,10 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default' } = {}) {
     scopeId: effectiveScope,
     scopes,
     project: { name: ledger.project.name, domain: ledger.project.domain },
+    participation: participationView(ledger, effectiveScope),
     counts: {
       decisions: ledger.decisions.length,
+      openDecisions: ledger.decisions.filter(decision => OPEN_DECISION_STATUSES.includes(decision.status)).length,
       activeFacts: ledger.facts.filter(fact => fact.status === 'active').length,
       openObligations: ledger.obligations.filter(item => item.status === 'open').length,
     },
@@ -86,6 +93,8 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default' } = {}) {
         forkedFrom: decision.forkedFrom ?? null, dependsOn: [...(decision.dependsOn ?? [])],
         paths: [...(decision.paths ?? [])],
         artifactStatus: artifact?.status ?? null,
+        point: classifyDecisionPoint(decision),
+        handoff: handoffView(ledger, decision),
         files: (artifact?.files ?? []).map(file => ({
           path: file.path, before: image(file.before), after: image(file.after),
         })),
@@ -131,6 +140,39 @@ export function registerWorkbench(ctx, { projectForAgent, scopeId = 'default' })
           });
           return { ok: true, value: preview };
         }
+        if (method === 'set-participation') {
+          if (!PARTICIPATION_MODES.includes(payload?.mode)) {
+            return { ok: false, error: { code: 'agent-beat/INVALID_INPUT', message: '未知的参与方式', details: {} } };
+          }
+          if (!Number.isSafeInteger(payload?.expectedRevision)) {
+            return { ok: false, error: { code: 'agent-beat/INVALID_INPUT', message: '需要当前 revision', details: {} } };
+          }
+          const result = await setParticipationMode(binding.root, {
+            scopeId: snapshotScope(payload, ledger, scopeId),
+            mode: payload.mode,
+            expectedRevision: payload.expectedRevision,
+          }, 'dsh-client');
+          return { ok: true, value: result };
+        }
+        if (method === 'confirm-option') {
+          if (typeof payload?.decisionId !== 'string' || !payload.decisionId ||
+              typeof payload?.optionId !== 'string' || !payload.optionId ||
+              !Number.isSafeInteger(payload?.expectedRevision)) {
+            return { ok: false, error: { code: 'agent-beat/INVALID_INPUT', message: '需要 decisionId、optionId 和当前 revision', details: {} } };
+          }
+          const result = await reviewDecision(binding.root, {
+            id: payload.decisionId, expectedRevision: payload.expectedRevision,
+          }, {
+            async present() {},
+            async choose() { return { type: 'option', optionId: payload.optionId }; },
+          }, 'dsh-client');
+          return { ok: true, value: {
+            applied: true, decisionId: result.decision.id, status: result.decision.status,
+            resolvedBy: result.decision.resolvedBy,
+            chosen: result.decision.chosen ? { optionId: result.decision.chosen.optionId, label: result.decision.chosen.label } : null,
+            revision: result.revision,
+          } };
+        }
         return { ok: false, error: { code: 'agent-beat/unknown-method', message: '未知的 workbench 操作', details: {} } };
       } catch (error) {
         const code = safeCode(error);
@@ -144,4 +186,11 @@ export function registerWorkbench(ctx, { projectForAgent, scopeId = 'default' })
   };
   if (typeof ctx.inject === 'function') ctx.inject(['connection'], install);
   else install(ctx);
+}
+
+function snapshotScope(payload, ledger, fallback) {
+  if (typeof payload?.scopeId === 'string' && ledger.scopes.some(item => item.id === payload.scopeId)) {
+    return payload.scopeId;
+  }
+  return ledger.scopes.some(item => item.id === fallback) ? fallback : (ledger.scopes[0]?.id ?? fallback);
 }

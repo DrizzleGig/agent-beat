@@ -3,6 +3,7 @@ import { fail } from './errors.js';
 import { captureEvidence } from './evidence.js';
 import { checkPrepared, verifyOutputs } from './artifacts.js';
 import { activeGrant, matchGrant } from './delegations.js';
+import { participationView } from './decision-points.js';
 import { pathKey, projectPathsForDecision, relativePath } from './paths.js';
 import { inspectOperation, pathRisk } from '../domains/code/operations.js';
 import {
@@ -241,6 +242,7 @@ export function statusFromLedger(ledger, { scopeId = 'default' } = {}) {
     schemaVersion: ledger.schemaVersion,
     migrationRequired: ledger.schemaVersion !== SCHEMA_VERSION,
     auto: ledger.schemaVersion === SCHEMA_VERSION ? activeGrant(ledger, scopeId) : null,
+    participation: ledger.schemaVersion === SCHEMA_VERSION ? participationView(ledger, scopeId) : null,
     scope,
     scopes: ledger.scopes,
     revision: ledger.revision,

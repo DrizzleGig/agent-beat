@@ -5,7 +5,7 @@ import { fail } from './errors.js';
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const HASH = /^[0-9a-f]{64}$/;
 export const OPERATION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
-export const LOCAL_CONFIRMERS = Object.freeze(['local-terminal', 'local-panel']);
+export const LOCAL_CONFIRMERS = Object.freeze(['local-terminal', 'local-panel', 'dsh-client']);
 // DSH slash commands are human-issued through the DSH UI/CLI; they are only
 // accepted for a revert transaction (which may create a fork), not yet for
 // confirming an ordinary decision request.
