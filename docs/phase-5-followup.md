@@ -103,3 +103,9 @@
 - 新增 [src/cli/io.js](src/cli/io.js)（EXIT、emit/emitJson、printHelp/printStatus/printList/printDoctor、errorExitCode）与 [src/cli/commands.js](src/cli/commands.js)（21 个逐命令处理器 + 约 10 行 `runCommand` 分发器）。原 330 行左右单函数 switch 已拆成小处理器；命令语义、输出与退出码保持不变（现有 CLI 测试全部通过）。
 - 验证：`npm test` **263/263**；`npm run check` **146 JS**；`npm pack --dry-run` **120 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:120`、`dshEntryLoadable:true`；`git-metadata:check`、`git diff --check` 通过。
 - 这是已发布 `0.1.0-alpha.0` 之后的主分支优化；未修改 npm 已发布版本，未重新发布。
+
+## 12. 第七轮开发（同日，发布后）：paired 提交后真实子进程崩溃恢复测试
+
+- 新增 [test/paired-recovery.test.js](test/paired-recovery.test.js)：独立 Node 子进程先 `beginPairedRollback` 写 prepared 日志，再调用真实 core `reviewRevert(..., fork:true)`，在 `ledger-committed` 阶段（count 2）执行 `process.exit(73)` 终止，模拟“文件交易已提交但 journal 尚未推进”的进程级崩溃窗口。
+- 父进程按现有恢复测试做法老化已死亡 worker 的 lock heartbeat，确认 `readLedger` 报 `RECOVERY_REQUIRED`，调用 `recoverProject` 得到 `committed`，然后确认 journal 仍为 `prepared`，调用 `resumePairedRollbackSimulation` 完成对话步骤：日志变为 `completed`、事务 id/revision 对上、账本 revision 不再变化（不重复回退文件），原文件字节恢复、新建文件消失。
+- 这是对既有 in-process prepared 窗口测试的独立进程/锁回收集成加固；没有新增生产 API 或修改核心锁。全量 `npm test` 由 263 增至 **264/264**；`npm run check` **147 JS**；`npm pack` 仍 120 文件。
