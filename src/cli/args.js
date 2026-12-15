@@ -1,7 +1,7 @@
 import { fail } from '../core/errors.js';
 
 const COMMON = ['root', 'json', 'help'];
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'apply', 'off', 'fork', 'html', 'adopt']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'apply', 'off', 'fork', 'html', 'adopt', 'abandon']);
 const COMMAND_FLAGS = {
   help: [],
   init: ['domain', 'name'],
@@ -17,7 +17,7 @@ const COMMAND_FLAGS = {
   resume: ['id'],
   compile: ['scope'],
   'dsh-branch': ['id'],
-  paired: ['id', 'adopt', 'child'],
+  paired: ['id', 'adopt', 'child', 'abandon'],
   artifact: ['id', 'operation', 'phase', 'checks', 'expected-revision'],
   revert: ['id', 'fork', 'apply', 'expected-revision', 'expected-hash'],
   recover: [],

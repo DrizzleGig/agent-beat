@@ -29,7 +29,7 @@ import { treePage } from '../panel/export.js';
 import { authorizeInTerminal, quote, renderCard, reviewInTerminal } from './review.js';
 import { previewDshBranch } from '../hosts/dsh/anchors.js';
 import {
-  adoptPairedRollbackConversation, readPairedRollbacks,
+  abandonPairedRollback, adoptPairedRollbackConversation, readPairedRollbacks,
 } from '../hosts/paired-rollback-journal.js';
 
 const EXIT = Object.freeze({ ok: 0, gate: 2, conflict: 3, quarantine: 4, usage: 5 });
@@ -105,6 +105,8 @@ Commands:
   paired     Inspect the paired-rollback journal (--id optional). With --adopt
              --id <rollbackId> --child <childSessionId>, explicitly adopt an
              ambiguous conversation-pending record after verifying the child
+             Use --abandon --id <rollbackId> only for prepared/failed records
+             with no committed file revert, to allow a fresh attempt
   migrate    Preview an agent-beat v1/v2 upgrade. To apply, add --apply,
              --expected-revision <n> and --expected-hash <sha256>
   list       List decisions
@@ -368,6 +370,9 @@ async function runCommand(command, flags) {
 
     case 'paired': {
       const root = projectRoot(flags);
+      if (flags.adopt && flags.abandon) {
+        throw new AgentBeatError('INVALID_INPUT', '--adopt 与 --abandon 不能同时使用');
+      }
       if (flags.child !== undefined && !flags.adopt) {
         throw new AgentBeatError('INVALID_INPUT', '--child 只能与 --adopt 一起使用');
       }
@@ -379,6 +384,14 @@ async function runCommand(command, flags) {
         });
         if (asJson) emitJson({ ok: true, adopted: true, record });
         else emit(`已认领配对回退 ${record.id} · ${record.status} · child ${record.childSessionId}`);
+        return EXIT.ok;
+      }
+      if (flags.abandon) {
+        if (!flags.id) throw new AgentBeatError('INVALID_INPUT', 'paired --abandon 需要 --id');
+        if (flags.child !== undefined) throw new AgentBeatError('INVALID_INPUT', '--child 不能与 --abandon 一起使用');
+        const abandoned = await abandonPairedRollback(root, flags.id);
+        if (asJson) emitJson({ ok: true, ...abandoned });
+        else emit(`已放弃未提交文件回退的配对日志 ${abandoned.record.id} · ${abandoned.record.status}`);
         return EXIT.ok;
       }
       const journal = await readPairedRollbacks(root);
@@ -397,6 +410,8 @@ async function runCommand(command, flags) {
             `${record.childSessionId ? `  child ${record.childSessionId}` : ''}`);
           if (record.status === 'conversation-pending') {
             emit(`  对话结果不确定：核对真实 child 会话后运行 agent-beat paired --adopt --id ${record.id} --child <childSessionId>。`);
+          } else if (record.status === 'prepared' || record.status === 'failed') {
+            emit(`  若确认文件回退未提交，可运行 agent-beat paired --abandon --id ${record.id} 释放该操作编号后重试。`);
           }
         }
       }

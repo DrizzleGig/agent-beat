@@ -130,3 +130,13 @@
 - **F-02 stale-lock recovery claim 残留**：`src/core/lock.js` 在创建 recovery claim 遇到 EEXIST 时，只清理 mtime 已超过同一 `staleMs` 的过期 claim 并重试一次；新鲜 claim 仍会阻止抢占。新增 `test/lock.test.js` 用例验证“过期 claim 可回收、新鲜 claim 仍阻塞”。
 - **F-03（prepared 且没有 committed revert transaction 的重试/放弃语义）** 留作单独状态机/CLI 设计，不在本次 bugfix 中仓促决定。
 - 验证：`npm test` **266/266**；`npm run check` **146 JS**；`npm pack --dry-run` **118 文件**；`verify:package` 通过。该提交位于已发布 `0.1.0` 之后，尚未提升版本或重新发布。
+
+## 16. 0.1.1 补丁发布（2026-12-15）
+
+- 发布 `903c339 release: v0.1.1`；tag `v0.1.1`；npm `latest` → `0.1.1`（`alpha` 保持 `0.1.0-alpha.0`）。包含上节 F-01/F-02 修复；提交经 GitHub API 推送，npm 发布经用户在 Edge 的 Security Key 2FA 确认。
+
+## 17. 0.2.0 开发中（2026-12-15）
+
+- **恢复语义 F-03**：`abandonPairedRollback` 仅允许放弃 `prepared`/`failed` 且 ledger 无对应 committed revert transaction 的记录；删除该记录后可安全重试同一确定性操作编号。CLI 新增 `paired --abandon --id <rollbackId>`，列出 prepared/failed 记录时给出提示。新增 journal/CLI 回归测试。
+- **DSH fork 决定创建锚点**：`executeDshBranch` 在 core revert transaction 确认后，用源锚点 session/eventSeq/tool/callId 为 `forkDecisionId` 记录 `creationAnchors`，补足 fork 决定没有 `beat_plan` 调用来源的缺口；`test/dsh-branch.test.js` 增加断言。
+- 当前工作树验证：`npm test` **268/268**、`npm run check` **146 JS**、pack 118、verify-package ok。其余 0.2.0 项仍待继续。

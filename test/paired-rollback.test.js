@@ -12,7 +12,9 @@ import {
   executePairedRollbackSimulation, getPairedRollback, planPairedRollback,
   readPairedRollbacks, resumePairedRollbackSimulation,
 } from '../src/hosts/paired-rollback.js';
-import { beginPairedRollback, markPairedRollbackFiles } from '../src/hosts/paired-rollback-journal.js';
+import {
+  abandonPairedRollback, beginPairedRollback, markPairedRollbackFiles,
+} from '../src/hosts/paired-rollback-journal.js';
 import { original, pair } from '../scripts/fixture.js';
 
 const sessionFor = host => ({
@@ -402,4 +404,33 @@ test('journal reads are side-effect free and legacy phase-4 records normalize sa
   journal.records[0].unexpectedField = true;
   await writeFile(file, JSON.stringify(journal));
   await assert.rejects(readPairedRollbacks(root), { code: 'PAIRED_ROLLBACK_JOURNAL_CORRUPT' });
+});
+
+test('abandon frees only a prepared journal whose file revert never committed', async t => {
+  const { root, id } = await pair(t);
+  const session = sessionFor('claude-code');
+  const plan = await planPairedRollback(root, {
+    host: 'claude-code', decisionId: id, session, atMessageId: 'm2',
+  });
+  const fields = {
+    host: plan.host, decisionId: id, sessionId: session.id, atMessageId: 'm2',
+    strategy: 'auto', mode: plan.conversation.mode, forkDecisionId: plan.forkDecisionId,
+    planHash: plan.planHash, baseRevision: plan.revision,
+  };
+  const first = await beginPairedRollback(root, fields);
+  const abandoned = await abandonPairedRollback(root, first.id);
+  assert.equal(abandoned.abandoned, true);
+  assert.equal(abandoned.record.id, first.id);
+  assert.equal((await readPairedRollbacks(root)).records.length, 0);
+  const retried = await beginPairedRollback(root, fields);
+  assert.equal(retried.id, first.id);
+
+  const fileResult = await reviewRevert(root, {
+    id, fork: true, expectedRevision: plan.revision, expectedHash: plan.planHash,
+  }, async () => true, undefined, 'local-terminal');
+  await markPairedRollbackFiles(root, retried.id, {
+    revision: fileResult.revision, transactionId: fileResult.transaction.id,
+  });
+  await assert.rejects(abandonPairedRollback(root, retried.id),
+    { code: 'PAIRED_ROLLBACK_STATE_CONFLICT' });
 });

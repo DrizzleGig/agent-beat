@@ -7,7 +7,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fail } from '../../core/errors.js';
 import { readLedger } from '../../core/ledger.js';
 import { reviewRevert } from '../../core/rollback.js';
-import { previewDshBranch } from './anchors.js';
+import { previewDshBranch, recordDshCreationAnchor } from './anchors.js';
 import {
   beginDshBranch, readDshBranches, transitionDshBranch,
 } from './branches.js';
@@ -231,6 +231,15 @@ export async function executeDshBranch(ctx, { root, decisionId, agent } = {}) {
   let ledger = await readLedger(root);
   const transaction = revertTransactionFor(ledger, branch.forkDecisionId);
   if (!transaction) fail('DSH_BRANCH_STATE_CONFLICT', '文件回退尚未完成，不能创建分支会话');
+  // The fork decision was created by this anchored source event; remember its
+  // host origin even though no beat_plan/beat_next tool call produced it.
+  await recordDshCreationAnchor(root, {
+    decisionId: branch.forkDecisionId,
+    sessionId: branch.parentSessionId,
+    eventSeq: branch.parentEventSeq,
+    tool: branch.tool,
+    callId: branch.callId,
+  });
 
   let claimed;
   try {

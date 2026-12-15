@@ -44,3 +44,9 @@
 - 宿主 e2e 是真实 CLI + 本地 mock 模型。
 - Antigravity/Kiro 真实适配器、Gemini 交互 `/rewind`、Claude/OpenCode UI 级 rewind/fork 等未在 0.1.0 中声称完成。
 - 发布不等于完成这些边界；不要把 mock 验证写成真实用户验证。
+
+## 6. 0.1.1 补丁发布记录（2026-12-15）
+
+- 发布提交 `903c339 release: v0.1.1`（main 经 GitHub API 同步）；tag `v0.1.1`；GitHub release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.1.1>。
+- npm：`agent-beat@0.1.1`，`latest` → `0.1.1`，`alpha` 保留 `0.1.0-alpha.0`。包含评审修复（私有状态 JSON `null` 拒绝、过期 stale recovery claim 回收）。
+- 发布前验证：`npm test` 266/266、`npm run check` 146 JS、pack 118、`verify:package` ok；npm Security Key 2FA 由用户在 Edge 窗口完成。

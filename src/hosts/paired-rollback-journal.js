@@ -333,6 +333,39 @@ export async function markPairedRollbackFailed(root, id, { errorCode = 'FILE_REV
 }
 
 /**
+ * Explicitly abandon a journal record only when it cannot have committed the
+ * file revert (prepared/failed, and no matching committed revert transaction).
+ * Removing that record frees the deterministic id for a fresh, confirmed run.
+ */
+export async function abandonPairedRollback(root, id) {
+  if (typeof id !== 'string' || !id.trim()) fail('INVALID_INPUT', 'abandon 需要 rollback id');
+  const absolute = resolve(root);
+  const lock = await acquireLock(absolute);
+  try {
+    const ledger = await readLedger(absolute);
+    const journal = await loadJournal(absolute, ledger);
+    const record = journal.records.find(item => item.id === id);
+    if (!record) fail('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
+    if (!['prepared', 'failed'].includes(record.status)) {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', `当前日志状态 ${record.status} 不能放弃`);
+    }
+    const committed = ledger.transactions.find(item =>
+      item.action === 'revert' && item.status === 'committed' &&
+      item.forkId === record.forkDecisionId && item.decisionIds?.includes(record.decisionId));
+    if (committed) {
+      fail('PAIRED_ROLLBACK_FILES_ALREADY_COMMITTED',
+        '文件回退已提交，不能放弃日志；请使用 resume 或 adopt');
+    }
+    journal.records = journal.records.filter(item => item.id !== id);
+    journal.updatedAt = nowIso();
+    await writeJournal(absolute, journal, lock);
+    return { abandoned: true, record };
+  } finally {
+    await lock.release();
+  }
+}
+
+/**
  * Resume after a crash or after a failed simulated conversation step.
  * It never calls reviewRevert again. If the journal is still `prepared`, it
  * first proves the file transaction exists in the ledger and advances to

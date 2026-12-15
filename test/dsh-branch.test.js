@@ -141,7 +141,13 @@ test('a confirmed branch commits the file revert as dsh-command and forks the an
   assert.equal(branch.childSessionId, result.childSessionId);
   assert.equal(branch.childInheritedEventCount, eventSeq + 1);
   assert.deepEqual(env.workspace.sessionIds, [sessionId, result.childSessionId]);
-  assert.equal((await readDshAnchors(root, { ledger })).anchors.length, 1);
+  const anchorState = await readDshAnchors(root, { ledger });
+  assert.equal(anchorState.anchors.length, 1);
+  const forkAnchor = anchorState.creationAnchors.find(anchor => anchor.decisionId === result.forkDecisionId);
+  assert.equal(forkAnchor.sessionId, sessionId);
+  assert.equal(forkAnchor.eventSeq, eventSeq);
+  assert.equal(forkAnchor.tool, 'write');
+  assert.equal(forkAnchor.callId, CALL_ID);
   assert.equal((await readFile(dshAnchorPath(root))).length > 0, true);
   assert.equal((await readFile(dshBranchPath(root))).length > 0, true);
 });

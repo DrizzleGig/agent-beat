@@ -6,7 +6,7 @@ import { readLedger } from '../src/core/index.js';
 import { reviewRevert } from '../src/core/rollback.js';
 import { planPairedRollback } from '../src/hosts/paired-rollback.js';
 import {
-  beginPairedRollback, beginPairedRollbackConversation, markPairedRollbackFiles,
+  beginPairedRollback, beginPairedRollbackConversation, markPairedRollbackFiles, readPairedRollbacks,
 } from '../src/hosts/paired-rollback-journal.js';
 import { pair } from '../scripts/fixture.js';
 
@@ -98,4 +98,27 @@ test('paired CLI lists journal records and explicitly adopts a pending child id'
   ], root);
   assert.notEqual(conflicting.status, 0);
   assert.equal(conflicting.json.error.code, 'PAIRED_ROLLBACK_STATE_CONFLICT');
+});
+
+test('paired CLI --abandon removes a prepared record with no committed revert', async t => {
+  const { root, id } = await pair(t);
+  const session = {
+    id: 'session-cli-abandon', host: 'claude-code', cwd: root,
+    messages: [{ id: 'm1', role: 'user', text: 'a' }, { id: 'm2', role: 'assistant', text: 'b' }],
+  };
+  const plan = await planPairedRollback(root, {
+    host: 'claude-code', decisionId: id, session, atMessageId: 'm2',
+  });
+  const record = await beginPairedRollback(root, {
+    host: plan.host, decisionId: id, sessionId: session.id, atMessageId: 'm2',
+    strategy: 'auto', mode: plan.conversation.mode, forkDecisionId: plan.forkDecisionId,
+    planHash: plan.planHash, baseRevision: plan.revision,
+  });
+  const result = run(['paired', '--root', root, '--abandon', '--id', record.id, '--json'], root);
+  assert.equal(result.status, 0);
+  assert.equal(result.json.abandoned, true);
+  assert.equal(result.json.record.id, record.id);
+  assert.equal((await readPairedRollbacks(root)).records.length, 0);
+  const missing = run(['paired', '--root', root, '--abandon', '--json'], root);
+  assert.equal(missing.status, 5);
 });

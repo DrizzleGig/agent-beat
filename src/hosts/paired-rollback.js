@@ -17,7 +17,7 @@ import {
 } from './paired-rollback-journal.js';
 
 export {
-  adoptPairedRollbackConversation, beginPairedRollbackConversation, getPairedRollback,
+  abandonPairedRollback, adoptPairedRollbackConversation, beginPairedRollbackConversation, getPairedRollback,
   pairedRollbackId, readPairedRollbacks, resumePairedRollbackSimulation,
 } from './paired-rollback-journal.js';
 
