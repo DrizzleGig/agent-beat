@@ -352,7 +352,8 @@ async function runCommand(command, flags) {
         emit(`DSH 分支预览 · ${preview.decisionId} · ${quote(preview.decision.title)} · 版本 ${preview.revision}`);
         emit(`  会话 ${preview.anchor.sessionId} · 事件序号 ${preview.anchor.eventSeq}` +
           `（${preview.anchor.eventType}，包含此事件；复制父前缀 ${preview.boundary.copiedParentEventCount} 条）`);
-        emit(`  工具 ${preview.anchor.tool} · 调用 ${preview.anchor.callId} · 产物 ${preview.anchor.artifactId}`);
+        emit(`  工具 ${preview.anchor.tool} · 调用 ${preview.anchor.callId} · ` +
+          (preview.anchor.artifactId === null ? '创建锚点（无写入产物）' : `产物 ${preview.anchor.artifactId}`));
         emit(`  文件分支 ${preview.branch.forkDecisionId}（未创建）：将撤回 ${preview.branch.decisions.length} 条决定、` +
           `处理 ${preview.branch.files.length} 个文件、回退 ${preview.branch.facts.length} 条事实、` +
           `解除 ${preview.branch.obligations.length} 项待办`);
