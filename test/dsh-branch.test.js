@@ -12,6 +12,7 @@ import {
   dshBranchPath, readDshBranches, transitionDshBranch,
 } from '../src/hosts/dsh/branches.js';
 import { adoptDshBranch, executeDshBranch } from '../src/hosts/dsh/branch-action.js';
+import { executePairedRollbackDsh } from '../src/hosts/dsh/paired-host.js';
 import { handleDshCommand } from '../src/hosts/dsh/command.js';
 import { after, choose, original, setup } from '../scripts/fixture.js';
 
@@ -305,4 +306,20 @@ test('a decision without a write anchor can preview and branch from its creation
     .find(anchor => anchor.decisionId === result.forkDecisionId);
   assert.equal(forkAnchor.sessionId, 'session-source');
   assert.equal(forkAnchor.eventSeq, 7);
+});
+
+test('the DSH host branch path can be consumed through the host-neutral paired result contract', async t => {
+  const { root, id, sessionId, eventSeq } = await anchored(t);
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  const result = await executePairedRollbackDsh(env.ctx, { root, decisionId: id, agent: env.agent });
+  assert.equal(result.ok, true);
+  assert.equal(result.host, 'dsh');
+  assert.equal(result.applied, true);
+  assert.equal(result.fileApplied, true);
+  assert.equal(result.conversation.mode, 'fork-at-anchor');
+  assert.equal(result.conversation.sourceSessionId, sessionId);
+  assert.equal(result.journalStatus, 'forked');
+  const branch = (await readDshBranches(root)).branches[0];
+  assert.equal(result.conversation.childSessionId, branch.childSessionId);
+  assert.equal(result.rollbackId, branch.id);
 });
