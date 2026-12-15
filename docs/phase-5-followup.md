@@ -88,3 +88,11 @@
 - 新增 `docs/release-checklist.md`：记录发布前阻断项与获得用户明确授权后的建议顺序（补 repository → commit → remote/push → tag → npm publish）。当前审计结果 **NOT READY**，阻断项：`MISSING_REPOSITORY`、`WORKTREE_NOT_CLEAN`（20 changed + 182 untracked with `-uall`）、`NO_GIT_REMOTE`；警告：`PRERELEASE_USE_DIST_TAG`、`MISSING_HOMEPAGE/BUGS/AUTHOR`。
 - 已通过 `npm view agent-beat version dist-tags --json` 读取公开占位包信息：`0.0.1` 为当前 `latest`；本仓库 `0.1.0-alpha.0` 是 prerelease，建议 `npm publish --tag alpha` 以免意外移动 latest。本轮**未执行** commit/push/tag/publish。
 - **第五轮验证**：`npm test` **263/263**；`npm run check` **144 JS**；`npm pack --dry-run` **118 文件**；`node scripts/verify-package.js` `ok:true`、`packageFiles:118`、`dshEntryLoadable:true`；`git-metadata:check`、`git diff --check` 通过；`git status --short` 为 **20 modified + 97 untracked、0 staged**（新增 `docs/release-checklist.md`、`test/release-check.test.js` 等显示条目；`scripts/release-check.js` 位于已折叠的未跟踪 `scripts/` 内），HEAD `9cc84b1`。
+
+## 10. 发布执行结果（2026-12-15）
+
+- 用户授权发布后：新增公开 GitHub 仓库 <https://github.com/DrizzleGig/agent-beat>（默认分支 `main`），远程 `origin` 已配置；本地提交 `dee7e02`（首发布）与 `ddd2609`（npm bin 规范化修复）并推送。
+- tag `v0.1.0-alpha.0` 指向 `ddd2609`；GitHub prerelease 已创建：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.1.0-alpha.0>。
+- npm 发布：`agent-beat@0.1.0-alpha.0`，官方 registry，显式 `--tag alpha`；`latest` 保持占位 `0.0.1`，`alpha` → `0.1.0-alpha.0`。npm 账号登录由用户浏览器会话完成，未读取/保存 token。
+- Registry 安装复核：全新临时目录安装成功，五个 bin 链接存在，安装后的 CLI `--help` 与 `init` 退出 0，`agent-beat/conversation-probes` 与 `agent-beat/conversation` 导入成功。
+- 发布后工作树保持干净；`docs/release-checklist.md` 记录完整发布结果。真实账号/模型/真人确认等边界未改变。
