@@ -6,5 +6,5 @@
 #   guardTools: [write, edit, apply_patch]
 - insert:
     - id: agent-beat
-      name: 'agent-beat/dsh'
+      name: 'agent-beat'
       config: {}

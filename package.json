@@ -1,6 +1,6 @@
 {
   "name": "agent-beat",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Local decision history, human review and risk-based checks for AI agents.",
   "author": "DrizzleGig",
   "license": "MIT",
@@ -16,6 +16,9 @@
   "dsh": {
     "bundle": {
       "patch": "./dsh/cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "bin": {
@@ -26,7 +29,7 @@
     "agent-beat-codex-hook": "bin/agent-beat-codex-hook.js"
   },
   "exports": {
-    ".": "./src/core/index.js",
+    ".": "./src/root.js",
     "./cli": "./src/cli/main.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -37,6 +40,7 @@
     "./paired-rollback-cli": "./src/hosts/paired-rollback-cli.js",
     "./session-evidence": "./src/hosts/session-evidence.js",
     "./dsh": "./src/hosts/dsh/index.js",
+    "./client": "./src/hosts/dsh/client.js",
     "./dsh/paired": "./src/hosts/dsh/paired-host.js",
     "./dsh/locale/*.json": "./src/hosts/dsh/locale/*.json",
     "./dsh/icon": "./src/hosts/dsh/icon.svg"

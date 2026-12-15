@@ -25,6 +25,7 @@ import {
 } from './anchors.js';
 import { registerDshBranchCommand } from './command.js';
 import { createDshSkillRegistration, createDshToolDefinitions } from './tools.js';
+import { registerWorkbench } from './workbench.js';
 
 export const inject = ['tools'];
 
@@ -578,6 +579,7 @@ export function apply(ctx, config = {}) {
     installCommand(ctx);
     installSkill(ctx);
   }
+  registerWorkbench(ctx, { projectForAgent: adapter.projectForAgent, scopeId: adapter.options.scopeId });
 }
 
 function installSkill(serviceCtx) {

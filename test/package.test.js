@@ -101,7 +101,7 @@ test('npm pack contains the entry points, Skill and docs but no tests, handoff o
   assert.equal(paths.some(path => path.startsWith('.agent-beat/snapshots/') || path.includes('/snapshots/')), false);
   assert.equal(paths.length > 40, true);
   const patch = await readFile(join(ROOT, 'dsh', 'cordis.patch.yml'), 'utf8');
-  assert.match(patch, /name: 'agent-beat\/dsh'/);
+  assert.match(patch, /name: 'agent-beat'/);
   const locale = JSON.parse(await readFile(join(ROOT, 'src', 'hosts', 'dsh', 'locale', 'en.json'), 'utf8'));
   assert.equal(locale.meta.title, 'Agent Beat');
   assert.match(locale.meta.description, /write, edit and apply_patch/);
