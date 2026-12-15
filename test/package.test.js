@@ -12,11 +12,11 @@ const TOOLS = ['beat_status', 'beat_list', 'beat_compile', 'beat_gate', 'beat_pl
 
 test('package manifest exposes all bins, the Skill, DSH bundle metadata and pinned runtime dependencies', async () => {
   const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.bin['agent-beat'], './bin/agent-beat.js');
-  assert.equal(pkg.bin['agent-beat-mcp'], './bin/agent-beat-mcp.js');
-  assert.equal(pkg.bin['agent-beat-panel'], './bin/agent-beat-panel.js');
-  assert.equal(pkg.bin['agent-beat-claude-hook'], './bin/agent-beat-claude-hook.js');
-  assert.equal(pkg.bin['agent-beat-codex-hook'], './bin/agent-beat-codex-hook.js');
+  assert.equal(pkg.bin['agent-beat'], 'bin/agent-beat.js');
+  assert.equal(pkg.bin['agent-beat-mcp'], 'bin/agent-beat-mcp.js');
+  assert.equal(pkg.bin['agent-beat-panel'], 'bin/agent-beat-panel.js');
+  assert.equal(pkg.bin['agent-beat-claude-hook'], 'bin/agent-beat-claude-hook.js');
+  assert.equal(pkg.bin['agent-beat-codex-hook'], 'bin/agent-beat-codex-hook.js');
   assert.equal(pkg.files.includes('skills'), true);
   assert.equal(pkg.files.includes('bin'), true);
   assert.equal(pkg.files.includes('src'), true);

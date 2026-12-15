@@ -19,11 +19,11 @@
     }
   },
   "bin": {
-    "agent-beat": "./bin/agent-beat.js",
-    "agent-beat-mcp": "./bin/agent-beat-mcp.js",
-    "agent-beat-panel": "./bin/agent-beat-panel.js",
-    "agent-beat-claude-hook": "./bin/agent-beat-claude-hook.js",
-    "agent-beat-codex-hook": "./bin/agent-beat-codex-hook.js"
+    "agent-beat": "bin/agent-beat.js",
+    "agent-beat-mcp": "bin/agent-beat-mcp.js",
+    "agent-beat-panel": "bin/agent-beat-panel.js",
+    "agent-beat-claude-hook": "bin/agent-beat-claude-hook.js",
+    "agent-beat-codex-hook": "bin/agent-beat-codex-hook.js"
   },
   "exports": {
     ".": "./src/core/index.js",
