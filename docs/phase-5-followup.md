@@ -114,3 +114,12 @@
 - 新增 [.github/workflows/ci.yml](.github/workflows/ci.yml)：在 `windows-latest` 和 `ubuntu-latest` 上分别以 Node 20、24 运行 `npm ci`、`npm run check`、`npm test`，并在 windows-latest/Node 24 上运行 `npm run verify:package`。
 - GitHub Actions run `49528994062`（head `aa6cabb`）**成功**：四个矩阵任务全部 success，包含 `ubuntu-latest` 的 Node 20 与 Node 24 全量 264 项测试。开发计划中 POSIX 验证项据此勾选。
 - Node 20 的测试运行成功；CI 仅提示 actions runner 对 Node 20 action runtime 的弃用告警（不影响测试结果）。真实账号/模型/人工作业与作者三项真实任务体验验收仍是人工边界。
+
+## 14. 稳定版 0.1.0 发布（2026-12-15）
+
+- `package.json` / `package-lock.json` 提升到 `0.1.0`；README 改为当前稳定版安装说明（`npm install -g agent-beat`）。
+- 发布前最终验证：`npm test` **264/264**；`npm run check` **145 JS**；`npm pack --dry-run` **118 文件**；`verify:package` `ok:true`/`packageFiles:118`/`dshEntryLoadable:true`；GitHub Actions release commit 的 Windows/Ubuntu × Node 20/24 全部 success。
+- 提交 `09192c9 release: v0.1.0`（GitHub main 同步）；tag `v0.1.0` → `09192c9`；GitHub 正式 release：<https://github.com/DrizzleGig/agent-beat/releases/tag/v0.1.0>。
+- npm 发布：`agent-beat@0.1.0` 到官方 registry，`--tag latest`；发布后 `latest: 0.1.0`、`alpha: 0.1.0-alpha.0`。npm 的 Security Key 2FA 由用户在 Edge 窗口完成（第一次授权链接过期，重新发起后成功）。
+- Registry 复验：全新临时目录 + fresh cache 安装成功，5 个 bin 齐全，CLI `--help` / `init` 退出 0，`agent-beat/conversation-probes` 导入成功。
+- 开发计划中代码级 POSIX 检查项已勾选；剩余需人工的“作者三项真实任务体验验收”与真实账号/模型/真人确认继续明确后置。详细发布记录见 `docs/release-checklist.md`。

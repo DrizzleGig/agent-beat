@@ -2,7 +2,7 @@
 
 本文件是给**同一工作区新开对话**的第 0 份阅读材料：先介绍项目现状和功能，再给出完整代码审查的首次清单与二次核对结果。详细历史证据仍见 `docs/phase-*.md` 与 `handoff/NEXT-CONVERSATION.md`；若文档之间冲突，以当前代码和重新运行的结果为准。
 
-> **接手进展（2026-12-15，追加）：** 新对话已完成接手基线（255/255、134 JS）；第一轮处理 F7–F10（含 F3 去重），抽取 F1/F2/F4 共享实现，并在 Codex/OpenCode paired e2e 中补齐父进程外部终止 adopt 覆盖；第二轮处理 F5/F6 并实现 `hostProbe` 注入 conversation/paired plan；第三轮新增 `agent-beat paired` 日志检查与显式 `--adopt` CLI 入口；第四轮把 conversation-probes 迁入 src 并以 `./conversation-probes` package export 暴露；第五轮新增离线 `npm run release:check` 与 GitHub/npm 发布清单，当前发布审计 NOT READY（无 Git remote、工作树未提交、缺 repository）。当前 `npm test` **263/263**、`npm run check` **144 JS**；详见 [Phase 5 接手跟进](../docs/phase-5-followup.md)。下文 F1–F14 的复核结果仍是接手时快照（F5/F6/F7–F10 已在后续修复）。
+> **接手进展（2026-12-15，追加）：** 新对话已完成接手基线（255/255、134 JS）；第一轮处理 F7–F10（含 F3 去重），抽取 F1/F2/F4 共享实现，并在 Codex/OpenCode paired e2e 中补齐父进程外部终止 adopt 覆盖；第二轮处理 F5/F6 并实现 `hostProbe` 注入 conversation/paired plan；第三轮新增 `agent-beat paired` 日志检查与显式 `--adopt` CLI 入口；第四轮把 conversation-probes 迁入 src 并以 `./conversation-probes` package export 暴露；第五轮新增离线 `npm run release:check` 与 GitHub/npm 发布清单；后续已发布 `0.1.0-alpha.0`，回退中性 CLI 拆分、新增崩溃恢复测试与 Windows/Ubuntu CI；现已发布稳定 `agent-beat@0.1.0`（GitHub release + npm latest）。当前 `npm test` **264/264**、`npm run check` **145 JS**；详见 [Phase 5 接手跟进](../docs/phase-5-followup.md)。下文 F1–F14 的复核结果仍是接手时快照（F5/F6/F7–F10 已在后续修复）。
 
 ## 0. 新对话开场提示（可直接复用）
 

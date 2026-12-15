@@ -2,7 +2,7 @@
 
 > **新对话优先读：[CODE-REVIEW-2026-12-15.md](CODE-REVIEW-2026-12-15.md)。** 它是 2026-12-15 的完整代码现状、功能地图、审查发现与二次核对记录；本文件是既有长 handoff，内含阶段性历史数字，若与审查报告冲突以审查报告和当前代码/重跑为准。
 
-> **接手更新（2026-12-15，追加）：** 第一轮已按 CODE-REVIEW 处理 F7–F10、完成 F1–F4 小重构，并补齐 Codex / OpenCode 外部父进程终止后的 adopt e2e 覆盖；第二轮完成 F5/F6 小重构与 `hostProbe` 注入 conversation/paired plan；第三轮新增 `agent-beat paired` 日志检查与显式 `--adopt` CLI 入口；第四轮把 conversation-probes 迁入 src 并以 `./conversation-probes` package export 暴露；第五轮新增离线 `npm run release:check` 与 GitHub/npm 发布清单，当前发布审计 NOT READY（无 Git remote、工作树未提交、缺 repository）。当前 `npm test` **263/263**、`npm run check` **144 JS**；详见 [Phase 5 接手跟进](../docs/phase-5-followup.md)。下文保留的 255/134 等数字是接手前阶段快照。
+> **接手更新（2026-12-15，追加）：** 第一轮已按 CODE-REVIEW 处理 F7–F10、完成 F1–F4 小重构，并补齐 Codex / OpenCode 外部父进程终止后的 adopt e2e 覆盖；第二轮完成 F5/F6 小重构与 `hostProbe` 注入 conversation/paired plan；第三轮新增 `agent-beat paired` 日志检查与显式 `--adopt` CLI 入口；第四轮把 conversation-probes 迁入 src 并以 `./conversation-probes` package export 暴露；第五轮新增离线 `npm run release:check` 与 GitHub/npm 发布清单；后续已发布 `0.1.0-alpha.0`，回退中性 CLI 拆分、新增崩溃恢复测试与 Windows/Ubuntu CI；现已发布稳定 `agent-beat@0.1.0`（GitHub release + npm latest）。当前 `npm test` **264/264**、`npm run check` **145 JS**；详见 [Phase 5 接手跟进](../docs/phase-5-followup.md)。下文保留的 255/134 等数字是接手前阶段快照。
 
 这份文件用于在**同一个工作区新开对话**后快速恢复上下文。详细证据在 [DSH 进度记录](dsh/progress.md)、[Phase 3B 报告](../docs/phase-3b-dsh-branch-execution.md)、[Phase 3C 报告](../docs/phase-3c-anchors-boundaries-panel-writes.md)、[Phase 3D 取证与 Codex 计划审计](../docs/phase-3d-git-forensics-and-codex-plan-audit.md)、[主流 Agent 对话回退矩阵](../docs/host-conversation-rollback-matrix.md)、[文件+对话统一配对](../docs/host-paired-rollback.md) 和 [Phase 3A 报告](../docs/phase-3-dsh-session-anchors.md)；若本文件与代码/报告不一致，以当前代码和重跑结果为准。
 
