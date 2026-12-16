@@ -83,3 +83,11 @@
 - **升级前**停止旧版写入器，将 CLI、面板和 DSH 插件升级到同一版本。旧版 v1 至 v3 账本只读。先执行 `agent-beat migrate --json`，检查后用预览中的版本和哈希确认升级到 v4，原始账本将归档。
 - **验证范围**包括本地 301 项测试、临时项目和本地模拟模型驱动的 DSH Web 验证。识别规则可能遗漏选择，也可能提示普通工作。只恢复有可验证快照的项目文件，外部操作不随对话分叉撤回。
 - [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.6.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.6.0)
+
+## 12. 0.7.0 发布说明（2026-12-16）
+
+[新版 DSH 工作台](phase-11-workbench.md)支持路线高亮、分支折叠、键盘导航和待确认问题定位。选择候选后可以就地核对影响。未保存的输入在浏览同一快照的其他节点时暂存，刷新或切换项目会清空这些输入。
+
+- **升级**。原有 v4 账本无需迁移。旧版 v1 至 v3 仍需先用 `agent-beat migrate --json` 查看升级预览。
+- **验证**。本地 302 项测试。隔离的 DSH Web 客户端使用本地模拟模型，文件改选和纯讨论分别通过 30 和 32 项检查，覆盖 360 像素宽的侧栏。
+- [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.7.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.7.0)

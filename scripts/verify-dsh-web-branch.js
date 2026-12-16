@@ -406,7 +406,7 @@ try {
   await send('Page.enable');
   const capture = process.argv.includes('--capture');
   if (capture) await send('Emulation.setDeviceMetricsOverride', {
-    width: 1600, height: 1490, deviceScaleFactor: 1, mobile: false,
+    width: 1600, height: 864, deviceScaleFactor: 1, mobile: false,
   });
 
   let initialText = '';
@@ -495,12 +495,23 @@ try {
     pageText = await readText();
     throw new Error('Page did not reach ' + label);
   }
+  async function captureWorkbench(stage) {
+    await delay(200);
+    const clip = await evaluate(`(() => {
+      const node = document.querySelector('.ab-workbench');
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height, scale: 1 };
+    })()`);
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip });
+    await writeFile(join(REPO, 'docs', 'phase-11-' + stage + '.png'), Buffer.from(shot.data, 'base64'));
+  }
   async function click(label) {
     for (let attempt = 0; attempt < 30; attempt++) {
       const pressed = await evaluate(`(() => {
         const label = ${JSON.stringify(label)};
         const element = [...document.querySelectorAll('button,[role=button],[title]')].find(el =>
-          !el.disabled && [el.getAttribute('title'), el.getAttribute('aria-label'), el.innerText?.split('\\n')[0]].includes(label));
+          !el.disabled && (!el.closest('.ab-workbench') || el.getClientRects().length) &&
+          [el.getAttribute('title'), el.getAttribute('aria-label'), el.innerText?.split('\\n')[0]].includes(label));
         if (element) element.click();
         return Boolean(element);
       })()`);
@@ -514,7 +525,7 @@ try {
     await waitForUI(label, `!!document.querySelector('.ab-workbench [aria-label="' + ${JSON.stringify(label)} + '"]')`);
     const ok = await evaluate(`(() => {
       const field = document.querySelector('.ab-workbench [aria-label="' + ${JSON.stringify(label)} + '"]');
-      if (!field) return false;
+      if (!field?.getClientRects().length) return false;
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field, ${JSON.stringify(text)});
       field.dispatchEvent(new Event('input',{ bubbles: true }));
       return true;
@@ -548,6 +559,7 @@ try {
         Number.isSafeInteger(anchor.eventSeq) && captured.decisions[0].status === 'proposed');
       await click('选择 change · 按订单');
       await click('选择并确认');
+      await click('查看建议');
       await waitForUI('remaining quote', `document.querySelector('[aria-label="讨论原文"]')?.value === ${JSON.stringify(second)}`);
       checks.secondChoice = (await evaluate(`document.querySelector('[aria-label="讨论原文"]')?.value`)) === second;
       const beforeIgnore = await readLedger(workspace);
@@ -565,6 +577,7 @@ try {
     await waitForUI('branch preview', `document.querySelector('.ab-workbench')?.innerText.includes('将撤回 1 个决定')`);
     checks.previewShown = (await readText()).includes('将撤回 1 个决定');
     await input('输入 revert ' + decisionId + ' 确认', 'revert ' + decisionId);
+    if (capture && !discussion) await captureWorkbench('impact');
     await click('确认回退并分叉对话');
   } else {
     // Type the human command into the real composer. The command has an input
@@ -623,23 +636,40 @@ try {
   if (workbench && checks.branchJournalForked) {
     const custom = `[...document.querySelectorAll('.ab-workbench summary')].find(s => s.innerText === '自定义我的选择')`;
     await waitForUI('fork choice editor', `Boolean(${custom})`);
+    if (capture && !discussion) await captureWorkbench('choose');
     await evaluate(`${custom}.click()`);
     await input('自定义原文', answer);
     await input('目标值', discussion ? '按用户' : '3');
+    // Exercise the real client in a narrow sidebar without changing the DSH profile.
+    const width = await evaluate(`document.querySelector('.ab-workbench').style.width`);
+    await evaluate(`document.querySelector('.ab-workbench').style.width = '360px'`);
+    await click('展开决策路线');
+    await click('收起分支 ' + decisionId);
+    checks.collapsed = await evaluate(`document.querySelectorAll('.ab-tree-scroll .ab-node').length === 1`);
+    await click('历史');
+    await click('交给你决定，前往 ' + original.title);
+    await waitForUI('unsaved choice editor', `document.querySelector('[aria-label="自定义原文"]')?.getClientRects().length > 0`);
+    checks.inputPreserved = await evaluate(`document.querySelector('[aria-label="自定义原文"]').value === ${JSON.stringify(answer)}
+      && document.querySelector('[aria-label="目标值"]').value === ${JSON.stringify(discussion ? '按用户' : '3')}`);
+    checks.narrowNavigation = await evaluate(`(() => {
+      const root = document.querySelector('.ab-workbench');
+      return root.querySelector('.ab-mobile.ab-route-toggle').getAttribute('aria-expanded') === 'false' &&
+        root.querySelectorAll('.ab-tree-scroll .ab-node').length === 2 &&
+        [...root.querySelectorAll('.ab-panel,.ab-detail,.ab-top,.ab-route,.ab-pick')].every(el => el.scrollWidth <= el.clientWidth + 1);
+    })()`);
     await click('保存自定义草稿');
-    await click('确认使用草稿');
+    await click('核对草稿');
+    checks.inlineConfirm = await evaluate(`(() => {
+      const review = document.querySelector('.ab-box .ab-confirm');
+      const option = document.querySelector('.ab-pick');
+      return !!review && !!option && review.getBoundingClientRect().bottom <= option.getBoundingClientRect().top &&
+        document.querySelector('.ab-detail').scrollWidth <= 361;
+    })()`);
+    if (capture && !discussion) await captureWorkbench('narrow');
     await click('选择并确认');
     await waitForUI('confirmed choice', `document.querySelector('.ab-workbench')?.innerText.includes('生成续接摘要')`);
-    if (capture && !discussion) {
-      const clip = await evaluate(`(() => {
-        const node = document.querySelector('.ab-workbench');
-        node.scrollTop = 0;
-        const { x, y, width, height } = node.getBoundingClientRect();
-        return { x, y, width, height: Math.min(height, node.scrollHeight), scale: 1 };
-      })()`);
-      const shot = await send('Page.captureScreenshot', { format: 'png', clip });
-      await writeFile(join(REPO, 'docs', 'phase-10-workbench.png'), Buffer.from(shot.data, 'base64'));
-    }
+    await evaluate(`document.querySelector('.ab-workbench').style.width = ${JSON.stringify(width)}`);
+    if (capture && !discussion) await captureWorkbench('workbench');
     await click('生成续接摘要');
     await waitForUI('new brief', `!!document.querySelector('[aria-label="续接摘要"]')`);
     checks.resumeShown = (await evaluate(`document.querySelector('[aria-label="续接摘要"]')?.value`))?.includes(answer) === true;

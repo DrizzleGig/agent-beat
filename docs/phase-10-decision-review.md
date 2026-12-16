@@ -1,6 +1,6 @@
 # Agent Beat 的选择、改选和继续
 
-2026-12-16 · `0.6.0` · 账本 v4 · [设计原稿](decision-tree.md) · [开源项目对照](open-source-research.md)
+2026-12-16 · `0.6.0` · 账本 v4 · [后续工作台改版](phase-11-workbench.md) · [设计原稿](decision-tree.md) · [开源项目对照](open-source-research.md)
 
 ## 用户拿回什么
 
@@ -71,7 +71,7 @@ v1 至 v3 只读，升级保存 `.agent-beat/ledger.vN.original.json`。v3 的�
 | `npm run verify:dsh-workbench` | 从 v2 恢复到 v1，改选自定义 v3，子会话收到用户发送的摘要并将文件写为 v3，检查新快照 |
 | `npm run verify:dsh-discussion` | 一条回答含两个取舍，选第二条补录，忽略第一条并核对账本不变，再验证原消息锚点、改选和子会话继续 |
 
-后三项使用临时 DSH 配置、真实 Web 客户端、无头浏览器和本地模拟模型，需要 `DSH_INSTALL_DIR` 与 `DSH_NODE_EXECUTABLE`。浏览器驱动扮演用户完成交互。使用 `npm run verify:dsh-workbench -- --capture` 可以用测试工作台更新本页截图。实际模型是否及时提出问题、复杂任务中提示的漏报与误报仍需真实任务评估。
+后三项使用临时 DSH 配置、真实 Web 客户端、无头浏览器和本地模拟模型，需要 `DSH_INSTALL_DIR` 与 `DSH_NODE_EXECUTABLE`。浏览器驱动扮演用户完成交互。本页保留 0.6.0 的截图。新版验证脚本的 `--capture` 更新[后续工作台截图](phase-11-workbench.md)。实际模型是否及时提出问题、复杂任务中提示的漏报与误报仍需真实任务评估。
 
 ### 本次验证记录
 

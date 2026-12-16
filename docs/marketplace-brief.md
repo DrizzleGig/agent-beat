@@ -1,6 +1,6 @@
 # agent-beat 市场简介底稿（决策点设计版）
 
-> 适用于 `0.6.0`。各项能力及验证条件见[使用说明](phase-10-decision-review.md)。
+> 适用于 `0.7.0`。工作台见[决策树界面](phase-11-workbench.md)，能力边界与验证条件见[使用说明](phase-10-decision-review.md)。
 
 ## 一句话定位
 

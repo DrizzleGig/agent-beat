@@ -13,53 +13,285 @@ window.__ModuleLoader__.load({
     const ORIGIN = { human: '人工选择', policy: '自动采用', legacy: '历史记录' };
     const ARTIFACT = { prepared: '已存写前快照', recorded: '已登记', reverted: '已回退' };
 
-    const CSS = [
-      '.ab-workbench{height:100%;overflow:auto;container-type:inline-size;overflow-wrap:anywhere;box-sizing:border-box;padding:10px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.45}',
-      '.ab-titlebar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}',
-      '.ab-title{font-size:15px;font-weight:600;min-width:0}',
-      '.ab-sub{font-size:12px;color:var(--dsw-alias-label-secondary)}',
-      '.ab-button{border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:3px 8px;font:inherit;cursor:pointer}',
-      '.ab-workbench button:disabled{opacity:.58;cursor:default}.ab-workbench summary{cursor:pointer}.ab-workbench textarea{resize:vertical}.ab-workbench label{display:block}.ab-workbench .ab-card-title{margin-top:8px}',
-      '.ab-button:hover{border-color:var(--dsw-alias-brand-primary)}',
-      '.ab-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);padding:7px 9px;margin-bottom:8px}',
-      '.ab-modebar{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;width:100%;padding-top:4px;border-top:1px solid var(--dsw-alias-border-l1)}',
-      '.ab-modebar select{max-width:180px}',
-      '.ab-point{display:inline-block;border-radius:999px;padding:0 5px;font-size:10px;line-height:1.7;border:1px solid var(--dsw-alias-border-l2);white-space:nowrap}',
-      '.ab-point-critical{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}',
-      '.ab-point-material{border-color:var(--dsw-alias-state-warning-primary);color:var(--dsw-alias-state-warning-primary)}',
-      '.ab-point-routine{color:var(--dsw-alias-label-secondary)}',
-      '.ab-pointbox{border-radius:8px;padding:6px 8px;margin:7px 0;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}',
-      '.ab-takeover{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid var(--dsw-alias-brand-primary);border-radius:8px;padding:6px 8px;margin:6px 0}',
-      '.ab-confirm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px dashed var(--dsw-alias-brand-primary);border-radius:8px;padding:6px 8px;margin:6px 0;background:var(--dsw-alias-bg-layer-2)}',
-      '.ab-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap}',
-      '.ab-grid{display:grid;grid-template-columns:minmax(135px,1fr) minmax(220px,2fr);gap:8px;align-items:start}',
-      '@container(max-width:520px){.ab-grid{grid-template-columns:1fr}}',
-      '.ab-card{min-width:0;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);padding:8px}',
-      '.ab-card-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);margin:0 0 6px}',
-      '.ab-controls{display:flex;flex-direction:column;gap:5px;margin-bottom:6px}',
-      '.ab-input{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:4px 6px;font:inherit}',
-      '.ab-node{display:flex;align-items:flex-start;width:100%;text-align:left;border:0;border-radius:6px;background:transparent;color:inherit;padding:4px 5px;font:inherit;cursor:pointer}',
-      '.ab-node:hover,.ab-node.ab-selected{background:var(--dsw-alias-bg-layer-2)}',
-      '.ab-node.ab-selected{outline:1px solid var(--dsw-alias-brand-primary)}',
-      '.ab-node.past{opacity:.72}',
-      '.ab-node-body{min-width:0;display:flex;flex-direction:column;gap:1px}',
-      '.ab-node-line{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:11px;color:var(--dsw-alias-label-secondary)}',
-      '.ab-node-title{min-width:0;overflow-wrap:anywhere;font-weight:600}',
-      '.ab-tree-scroll{max-height:56vh;overflow:auto}',
-      '.ab-row{margin:3px 0;overflow-wrap:anywhere}',
-      '.ab-option{border:1px solid var(--dsw-alias-border-l1);border-radius:6px;padding:6px;margin:5px 0;background:var(--dsw-alias-bg-base)}',
-      '.ab-option.ab-option-chosen{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}',
-      '.ab-tag{display:inline-block;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:0 6px;margin-right:4px;font-size:11px;color:var(--dsw-alias-label-secondary)}',
-      '.ab-tag-chosen{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}',
-      '.ab-quote{border-left:2px solid var(--dsw-alias-border-l2);padding-left:6px;color:var(--dsw-alias-label-secondary)}',
-      '.ab-notice{padding:8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);white-space:pre-wrap}',
-      '.ab-cross{display:flex;gap:8px;align-items:stretch;background:var(--dsw-alias-bg-layer-2);border-radius:8px;padding:6px 8px;margin:7px 0}',
-      '.ab-cross-cell{flex:1;min-width:0;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;font:inherit;padding:3px;cursor:pointer}',
-      '.ab-cross-cell:hover{text-decoration:underline}',
-      '.ab-link{border:0;background:transparent;color:var(--dsw-alias-brand-primary);padding:0 3px;font:inherit;cursor:pointer;text-decoration:underline}',
-      '.ab-rule{border:0;border-top:1px solid var(--dsw-alias-border-l1);margin:8px 0 5px}',
-      '.ab-code{display:block;background:var(--dsw-alias-bg-layer-2);border-radius:6px;padding:5px 7px;margin:4px 0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}',
-    ].join('\n');
+    // All styles and assets travel with the native DSH client bundle.
+    const CSS = `
+.ab-workbench{
+  --ink:#182e2b;--muted:#60716f;--line:#dde6e3;--sheet:#fff;--wash:#f5f8f7;--hover:#edf3f0;
+  --accent:#086c55;--tint:#e6f5ee;--edge:#abdbca;--hot:#995410;--amber:#fff2d9;--warn:#b3392e;--rose:#fff0ed;
+  --mono:ui-monospace,Consolas,monospace;
+  height:100%;min-height:0;container-type:inline-size;isolation:isolate;
+  display:flex;flex-direction:column;color:var(--ink);background:var(--sheet);
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  overflow-wrap:anywhere;color-scheme:light;
+}
+.ab-workbench[data-dark]{
+  --ink:#e8f2ef;--muted:#a9bcb6;--line:#344841;--sheet:#182420;--wash:#131e1b;--hover:#24332e;
+  --accent:#7ce0bc;--tint:#183c31;--edge:#396956;--hot:#ffd08a;--amber:#422f16;--warn:#ffa699;--rose:#462729;
+  color-scheme:dark;
+}
+.ab-workbench,.ab-workbench *{box-sizing:border-box;min-width:0}
+.ab-workbench :is(button,input,select,textarea){font:inherit;line-height:1.45;color:inherit;margin:0}
+.ab-workbench :is(h2,h3,h4,p){margin:0;color:inherit}
+.ab-workbench :is(button,summary){cursor:pointer;transition:background .15s,border-color .15s,color .15s;list-style:none}
+.ab-workbench summary::-webkit-details-marker{display:none}
+.ab-workbench button{background:transparent;box-shadow:none;border:0;padding:0;white-space:normal}
+.ab-workbench button:disabled{opacity:.46;cursor:default}
+.ab-workbench :is(button,input,select,textarea,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ab-workbench svg{flex:none;display:block}
+.ab-workbench .ab-flex,.ab-workbench .ab-between,.ab-workbench .ab-actions{display:flex;align-items:center;gap:8px}
+.ab-workbench .ab-between{justify-content:space-between}
+.ab-workbench .ab-actions{flex-wrap:wrap}
+.ab-grow{flex:1}
+.ab-cut{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ab-workbench .ab-mono{font:12px/1.5 var(--mono);color:var(--muted)}
+.ab-workbench .ab-sub{color:var(--muted);font-size:12px;line-height:1.65}
+.ab-row{margin:6px 0;overflow-wrap:anywhere}
+.ab-workbench .ab-row:last-child{margin-bottom:0}
+.ab-workbench label{display:block;font-size:13px;font-weight:500}
+.ab-workbench :is(.ab-button,.ab-icon,.ab-link,.ab-mode){display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;font-weight:550;font-size:13px;border-radius:8px;min-height:34px;padding:6px 12px}
+.ab-workbench .ab-button,.ab-workbench .ab-mode{border:1px solid var(--line);background:var(--sheet);max-width:100%}
+.ab-workbench .ab-icon{width:32px;min-height:32px;padding:0;color:var(--muted)}
+.ab-workbench .ab-link{color:var(--accent);padding:3px;min-height:28px;max-width:100%;text-align:left;overflow-wrap:anywhere}
+.ab-workbench :is(.ab-icon,.ab-button,.ab-mode):enabled:hover{background:var(--hover);color:var(--accent)}
+.ab-workbench :is(.ab-mode,.ab-icon)[aria-expanded=true]{background:var(--tint);color:var(--accent);border-color:var(--edge)}
+.ab-workbench .ab-link.ab-muted{color:var(--muted);font-weight:400}
+.ab-workbench .ab-link.ab-muted:enabled:hover{color:var(--warn)}
+.ab-workbench .ab-link:enabled:hover{text-decoration:underline}
+.ab-workbench .ab-primary,.ab-workbench .ab-danger{border-color:transparent;background:#08745a;color:white;padding:8px 15px}
+.ab-workbench .ab-primary:enabled:hover{background:#055742;color:white}
+.ab-workbench .ab-danger{background:#b5372d}
+.ab-workbench .ab-danger:enabled:hover{background:#952e26;color:white}
+.ab-workbench .ab-input{display:block;width:100%;padding:8px 10px;border:1px solid var(--line);background:var(--sheet);border-radius:8px;font-size:13px;font-weight:400}
+.ab-workbench label .ab-input{margin-top:4px}
+.ab-workbench .ab-input::placeholder{color:var(--muted)}
+.ab-workbench textarea{resize:vertical;min-height:80px}
+.ab-workbench .ab-top{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line);flex:none}
+.ab-top .ab-brand{display:grid;place-items:center;background:#123b32;color:#93edcb;width:36px;height:36px;border-radius:11px;flex:none}
+.ab-top strong{font-size:16px;letter-spacing:.01em;line-height:1.25;display:block}
+.ab-top .ab-sub{margin-top:2px;line-height:1.35}
+.ab-top .ab-tools{gap:4px}
+.ab-top .ab-mode{font-size:12px;min-height:32px;padding:6px 9px}
+.ab-top .ab-mark{position:relative}
+.ab-top .ab-mark:after{content:"";width:8px;height:8px;border-radius:50%;background:#dc8724;position:absolute;top:4px;right:4px}
+.ab-workbench .ab-notice,.ab-workbench .ab-error{padding:9px 18px;background:var(--tint);color:var(--accent);font-size:13px;white-space:pre-wrap;max-height:25%;overflow:auto;flex:none}
+.ab-workbench .ab-error{background:var(--rose);color:var(--warn)}
+.ab-workbench .ab-notice.ab-update{background:var(--amber);color:var(--hot)}
+.ab-workbench .ab-main{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(218px,33%,320px) minmax(0,1fr)}
+.ab-workbench .ab-route{display:flex;min-height:0;flex-direction:column;background:var(--wash);border-right:1px solid var(--line)}
+.ab-workbench .ab-route-head{padding:18px 14px 8px}
+.ab-workbench .ab-route-toggle{font-size:14px;font-weight:650;gap:6px}
+.ab-route-toggle .ab-total{color:var(--muted);font:12px var(--mono);padding:3px 6px;border:1px solid var(--line);border-radius:5px}
+.ab-workbench .ab-jump{flex-shrink:0;background:var(--amber);color:var(--hot);border-radius:12px;padding:4px 8px;gap:5px;font-size:12px;white-space:nowrap}
+.ab-workbench .ab-jump:hover{box-shadow:0 0 0 1px var(--hot)}
+.ab-workbench .ab-search{display:flex;align-items:center;gap:2px;padding:0 4px 0 9px;color:var(--muted);background:var(--sheet);border:1px solid var(--line);border-radius:9px;margin-top:13px}
+.ab-search:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--tint)}
+.ab-workbench .ab-search input{width:0;min-height:36px;flex:1;outline:none;border:none;padding:6px;background:transparent;font-size:13px;color:var(--ink)}
+.ab-workbench .ab-search .ab-icon{min-height:27px;width:27px}
+.ab-route-head .ab-input{margin-top:8px}
+.ab-workbench .ab-segments{display:flex;gap:3px;margin-top:11px}
+.ab-workbench .ab-segments button{flex:1;padding:5px 2px;border-radius:7px;color:var(--muted);font-size:12px}
+.ab-workbench .ab-segments button:hover{background:var(--hover)}
+.ab-workbench .ab-segments button[aria-pressed=true]{color:var(--accent);background:var(--tint);font-weight:650}
+.ab-tree-scroll{padding:5px 10px 18px;flex:1;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.ab-tree-item{position:relative;padding:2px 0 2px var(--indent)}
+.ab-stem,.ab-elbow{position:absolute;top:0;bottom:0;left:var(--x);width:1px;background:var(--line)}
+.ab-elbow{height:29px;width:16px;border:solid var(--line);border-width:0 0 1.5px 1.5px;border-bottom-left-radius:10px;background:transparent}
+.ab-stem.is-path{width:2px;background:var(--edge);z-index:1;pointer-events:none}
+.ab-elbow.is-path{border-width:0 0 2px 2px;border-color:var(--edge)}
+.ab-node.is-path:not(.ab-selected) .ab-circle{box-shadow:0 0 0 1px var(--edge)}
+.ab-workbench .ab-node{display:flex;align-items:flex-start;text-align:left;position:relative;width:100%;gap:9px;border-radius:10px;border:1px solid transparent;padding:10px 8px}
+.ab-node:hover:enabled{background:var(--hover)}
+.ab-node.ab-selected{background:var(--sheet);border-color:var(--edge);box-shadow:0 2px 6px #072f2410}
+.ab-node.ab-selected:before{position:absolute;content:"";background:var(--accent);width:3px;top:13px;bottom:13px;left:-1px;border-radius:4px}
+.ab-workbench .ab-node .ab-title{font-size:13px;font-weight:550}
+.ab-workbench .ab-selected .ab-title{color:var(--accent);font-weight:650}
+.ab-workbench .ab-node .ab-caption{margin-top:4px;color:var(--muted);font-size:12px}
+.ab-state{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:var(--accent);font-size:12px;font-weight:600}
+.ab-state.ab-circle{width:19px;height:19px;border-radius:50%;background:var(--tint);flex:none;margin-top:1px}
+.ab-state.ab-wait{color:var(--hot)}
+.ab-state.ab-wait.ab-circle{background:var(--amber);box-shadow:0 0 0 1px #c4873444}
+.ab-state.ab-past,.ab-node.ab-past{color:var(--muted)}
+.ab-state.ab-past.ab-circle{background:var(--hover)}
+.ab-workbench .ab-tree-item .ab-fold{position:absolute;right:4px;top:9px;width:25px;min-height:26px;z-index:1}
+.ab-workbench .ab-fold[aria-expanded=true]{background:transparent;color:var(--muted)}
+.ab-fold[aria-expanded=true] svg{transform:rotate(90deg)}
+.ab-tree-item:has(.ab-fold) .ab-node{padding-right:29px}
+.ab-workbench .ab-route-summary{border-top:1px solid var(--line);padding:12px 16px;color:var(--muted);font-size:12px}
+.ab-workbench .ab-mobile{display:none}
+.ab-workbench .ab-detail,.ab-workbench .ab-drawer{min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.ab-workbench .ab-panel{max-width:860px;margin:0 auto;padding:16px clamp(16px,3cqi,32px) 28px;container-type:inline-size}
+.ab-workbench .ab-nav{font-size:12px;color:var(--muted);gap:2px}
+.ab-workbench .ab-nav .ab-icon{width:27px;min-height:28px}
+.ab-workbench .ab-tag{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;font-size:11px;line-height:1.55;font-weight:550;color:var(--muted);background:var(--wash);border-radius:6px}
+.ab-workbench .ab-tag.good{color:var(--accent);background:var(--tint)}
+.ab-workbench .ab-tag.risk{color:var(--warn);background:var(--rose)}
+.ab-workbench .ab-question{font-weight:650;font-size:clamp(19px,5.3cqi,24px);line-height:1.45;letter-spacing:.01em;margin:12px 0 6px;text-wrap:pretty}
+.ab-workbench .ab-meta{color:var(--muted);font-size:12px;gap:6px;flex-wrap:wrap}
+.ab-meta .ab-link{font-size:12px;min-height:20px;padding:0}
+.ab-workbench .ab-why{font-size:12px;line-height:1.65;color:var(--muted);margin-top:10px}
+.ab-workbench .ab-why summary{display:inline-flex;align-items:center;gap:5px}
+.ab-workbench summary:hover{color:var(--accent)}
+.ab-workbench summary svg{transition:transform .18s}
+.ab-workbench details[open]>summary .ab-arrow{transform:rotate(90deg)}
+.ab-workbench .ab-record{border-radius:12px;background:var(--tint);padding:15px 16px;margin:18px 0 12px}
+.ab-workbench .ab-record.past{background:var(--wash)}
+.ab-workbench .ab-record .ab-result{display:block;font-size:17px;line-height:1.5;font-weight:650;color:var(--accent);margin-top:3px;white-space:pre-wrap}
+.ab-record.past .ab-result{color:var(--muted)}
+.ab-workbench .ab-compare{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr);gap:14px;align-items:center}
+.ab-compare .ab-was{color:var(--muted);font-size:15px}
+.ab-compare .ab-link{padding:0;min-height:0;font-size:12px}
+.ab-workbench .ab-compare>svg{color:var(--accent)}
+.ab-workbench .ab-diff{display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px;font-size:13px;padding:4px 0}
+.ab-record>.ab-diff{margin-top:9px;padding:10px 0 0;border-top:1px solid var(--edge)}
+.ab-diff strong{font-weight:550}
+.ab-workbench .ab-diff .ab-to{color:var(--accent);font-weight:600}
+.ab-workbench .ab-tabs{display:flex;gap:20px;border-bottom:1px solid var(--line);margin:16px 0 14px}
+.ab-workbench .ab-tabs button{padding:10px 0;position:relative;display:flex;align-items:center;justify-content:center;gap:5px;color:var(--muted);font-size:13px}
+.ab-workbench .ab-tabs button[aria-pressed=true]{color:var(--accent);font-weight:650}
+.ab-tabs button[aria-pressed=true]:after{content:"";position:absolute;left:0;right:0;height:2.5px;background:var(--accent);bottom:-1px;border-radius:3px}
+.ab-tabs button:hover:enabled{color:var(--accent)}
+.ab-workbench .ab-card-title{font-size:13px;font-weight:600;margin:18px 0 8px}
+.ab-workbench .ab-option{border:1px solid var(--line);border-radius:12px;overflow:hidden;position:relative;margin:10px 0;font-size:13px}
+.ab-workbench .ab-option-chosen,.ab-option:has(.ab-pick[aria-pressed=true]){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:var(--tint)}
+.ab-workbench .ab-option:has(.ab-pick:hover:enabled){border-color:var(--accent)}
+.ab-workbench .ab-pick{display:block;text-align:left;padding:14px;width:100%;font-size:13px}
+.ab-workbench button.ab-pick:focus-visible{outline-offset:-3px}
+.ab-pick .ab-name{display:block;color:var(--ink);font-size:15px;font-weight:600}
+.ab-pick .ab-note{display:block;margin-top:6px;font-size:13px;color:var(--muted);line-height:1.65}
+.ab-pick .ab-bullet{display:grid;place-items:center;max-width:100%;padding:2px 5px;border:1px solid var(--line);font-size:12px;font-weight:650;color:var(--muted);background:var(--wash);min-width:25px;min-height:25px;border-radius:7px}
+.ab-workbench .ab-pick[aria-pressed=true] .ab-bullet,.ab-option-chosen .ab-bullet{background:var(--accent);color:var(--sheet);border-color:transparent}
+.ab-pick .ab-radio{width:17px;height:17px;border-radius:50%;border:1.5px solid var(--muted);margin-left:auto;flex:none}
+.ab-pick[aria-pressed=true] .ab-radio{border:5px solid var(--accent);background:var(--sheet)}
+.ab-workbench .ab-breakdown{border-top:1px solid var(--line);padding:0 14px}
+.ab-breakdown summary{display:flex;align-items:center;justify-content:space-between;gap:7px;color:var(--muted);font-size:12px;padding:9px 0}
+.ab-workbench .ab-breakdown[open]{padding-bottom:11px}
+.ab-breakdown .ab-tag{margin-right:6px}
+.ab-workbench .ab-confirm{padding:14px;margin:10px 0 14px;background:var(--wash);border:1px solid var(--edge);border-radius:12px;scroll-margin:12px}
+.ab-workbench .ab-confirm:focus{outline:2px solid var(--accent);outline-offset:1px}
+.ab-workbench .ab-confirm .ab-actions{margin-top:10px}
+.ab-workbench .ab-box .ab-confirm{padding:0;border:0;margin-bottom:0}
+.ab-workbench .ab-box .ab-confirm:focus{outline-offset:4px}
+.ab-workbench .ab-pointbox{margin:12px 0;border:1px dashed var(--edge);border-radius:12px;padding:12px 14px}
+.ab-workbench .ab-pointbox>summary{color:var(--accent);font-weight:600;display:flex;gap:8px;align-items:center}
+.ab-pointbox[open]>summary{margin-bottom:14px}
+.ab-workbench .ab-pointbox .ab-option{padding:12px}
+.ab-workbench .ab-pointbox .ab-option select{margin:6px 0}
+.ab-workbench .ab-pointbox .ab-option .ab-link{padding:0}
+.ab-workbench .ab-pointbox .ab-option .ab-actions{justify-content:space-between}
+.ab-workbench .ab-compare .ab-result{font-size:16px}
+.ab-workbench .ab-action-box{padding:12px;background:var(--wash);border-radius:10px;margin-top:16px}
+.ab-workbench .ab-action-box .ab-button{margin-top:5px}
+.ab-workbench .ab-breakdown .ab-diff .ab-tag{margin-left:auto}
+.ab-workbench .ab-pointbox .ab-button{margin:6px 6px 0 0}
+.ab-workbench .ab-quote{white-space:pre-wrap;border-left:2px solid var(--edge);padding:8px 12px;color:var(--muted);margin:8px 0}
+.ab-workbench .ab-box{padding:12px 14px;background:var(--wash);font-size:13px;line-height:1.65;border-radius:10px;margin:10px 0}
+.ab-workbench .ab-box.caution{color:var(--hot);background:var(--amber)}
+.ab-workbench .ab-block{margin:14px 0 8px}
+.ab-workbench .ab-empty{overflow:auto;padding:36px 12px;text-align:center;color:var(--muted)}
+.ab-workbench .ab-empty>svg{margin:0 auto 12px;color:var(--accent)}
+.ab-workbench .ab-empty strong{display:block;font-size:16px;color:var(--ink);margin:8px 0}
+.ab-workbench .ab-empty .ab-button{margin-top:12px}
+.ab-workbench .ab-drawer{padding:14px 18px;flex:none;max-height:65%;background:var(--wash);border-bottom:1px solid var(--line)}
+.ab-workbench .ab-drawer .ab-pointbox{border:none;padding:0;margin:0}
+.ab-workbench .ab-drawer .ab-pointbox>summary{display:none}
+.ab-drawer .ab-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.ab-drawer .ab-choice button{border-radius:9px;text-align:left;border:1px solid var(--line);padding:10px;background:var(--sheet);display:flex;flex-direction:column;gap:5px}
+.ab-drawer .ab-choice button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
+.ab-drawer .ab-choice button:hover:enabled{border-color:var(--accent)}
+.ab-workbench .ab-section{font-size:15px;font-weight:650}
+.ab-workbench .ab-trail{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.ab-trail .ab-link{font-size:12px;justify-content:flex-start}
+@container (max-width:609px){
+  .ab-workbench .ab-main{display:flex;flex-direction:column}
+  .ab-workbench .ab-top{padding:11px 14px}
+  .ab-workbench .ab-route{border-right:0;border-bottom:1px solid var(--line);flex:none;max-height:64%;overflow:auto}
+  .ab-workbench .ab-route-head{padding:9px 14px}
+  .ab-workbench .ab-mobile{display:inline-flex}
+  .ab-workbench .ab-wide,.ab-workbench .ab-route:not(.ab-open) .ab-filter,.ab-workbench .ab-route:not(.ab-open) .ab-tree-scroll{display:none}
+  .ab-workbench .ab-route-toggle{min-height:28px;font-size:13px}
+  .ab-route-toggle[aria-expanded=true] .ab-arrow{transform:rotate(90deg)}
+  .ab-workbench .ab-detail{flex:1}
+  .ab-workbench .ab-drawer .ab-choice{grid-template-columns:1fr}
+  .ab-workbench .ab-drawer .ab-choice button{gap:2px}
+}
+@container (max-width:390px){
+  .ab-workbench .ab-top{gap:6px;padding:10px 12px}
+  .ab-workbench .ab-top .ab-mode{padding:6px}
+  .ab-workbench .ab-tools{gap:1px}
+  .ab-workbench .ab-top .ab-brand{width:31px;height:31px;border-radius:9px}
+  .ab-workbench .ab-tabs{gap:14px}
+  .ab-tabs button svg,.ab-workbench .ab-mode svg{display:none}
+  .ab-workbench .ab-panel{padding:14px 14px 24px}
+  .ab-workbench .ab-compare{gap:8px}
+  .ab-workbench .ab-confirm{padding:10px}
+}
+@container (max-width:309px){
+  .ab-workbench .ab-top .ab-brand,.ab-workbench .ab-nav .ab-mono{display:none}
+  .ab-workbench .ab-compare{grid-template-columns:1fr}
+  .ab-compare>svg{transform:rotate(90deg)}
+  .ab-workbench .ab-tabs{gap:10px}
+}
+@media (prefers-reduced-motion:reduce){.ab-workbench *{transition:none!important}}
+`;
+
+    const ICONS = {
+      branch: 'M6 6v12m0-6h5l5-6m-5 6 5 6M8 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0M8 20a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+      refresh: 'M20 10a8 8 0 1 0-1.1 6M20 4v6h-6',
+      tune: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+      plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M6 18 18 6',
+      search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+      file: 'M14 3H5v18h14V8l-5-5v5h5M9 12h6m-6 4h4',
+      next: 'm9 6 6 6-6 6', back: 'm15 6-6 6 6 6', arrow: 'M4 12h16m-6-6 6 6-6 6',
+      check: 'm5 12 5 5L20 7', time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+      past: 'M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l-3 2',
+      star: 'm12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7Z',
+      chat: 'M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3v-3q-1 0-1-2V6q0-2 2-2zM8 9h8m-8 4h5',
+      options: 'M4 5h16v5H4zm0 9h16v5H4z',
+      edit: 'm4 16 12-12q1-1 2 0l2 2q1 1 0 2L8 20H4zM14 6l4 4',
+    };
+    const icon = (name, size = 16, className) => h('svg', { 'aria-hidden': true, width: size, height: size, viewBox: '0 0 24 24',
+      fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', className },
+    h('path', { d: ICONS[name] }));
+    const chevron = () => icon('next', 14, 'ab-arrow');
+    const block = (name, ...children) => h('div', { className: 'ab-' + name }, ...children);
+    const tools = (...children) => block('actions', ...children);
+    const iconButton = (label, name, onClick, disabled, attrs = {}) => h('button', {
+      type: 'button', className: 'ab-icon', title: label, 'aria-label': label, onClick, disabled, ...attrs,
+    }, icon(name, 17));
+    const chip = (label, style = '', symbol) => h('span', { className: 'ab-tag ' + style }, symbol && icon(symbol, 12), label);
+    const badge = d => d.handoff.waiting ? 'wait' : d.status === 'committed' ? 'live' : 'past';
+    const labelFor = d => d.handoff.waiting ? (d.draft ? '草稿待确认' : '等你决定') : STATUS[d.status] ?? d.handoff.label;
+    const state = (d, compact = false) => h('span', {
+      className: 'ab-state ab-' + badge(d) + (compact ? ' ab-circle' : ''), title: d.handoff.label,
+    }, icon(({ wait: 'time', live: 'check', past: 'past' })[badge(d)], compact ? 14 : 16), !compact && labelFor(d));
+    const riskName = risk => ({ low: '低风险', medium: '中风险', high: '高风险', critical: '极高风险' })[risk] ?? risk;
+    const reasonText = s => s.replace(/风险等级 (low|medium|high|critical)/g, (_, risk) => riskName(risk));
+
+    // Read the host theme without importing any host-specific CSS or changing its document.
+    function useDarkTheme(ref) {
+      const [dark, set] = useState(false);
+      useEffect(() => {
+        if (!ref.current || typeof window.matchMedia !== 'function') return;
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+        const observer = new MutationObserver(update);
+        function update() {
+          for (let element = ref.current?.parentElement; element; element = element.parentElement) {
+            const color = getComputedStyle(element).backgroundColor.match(/^rgba?\((\d+), (\d+), (\d+)(?:, ([.\d]+))?\)/);
+            if (color && (color[4] == null || Number(color[4]) > 0.85)) {
+              return set((+color[1] * 0.21 + color[2] * 0.72 + color[3] * 0.07) < 128);
+            }
+          }
+          set(media.matches);
+        }
+        for (let e = ref.current.parentElement; e; e = e.parentElement) {
+          observer.observe(e, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
+        }
+        media.addEventListener('change', update);
+        update();
+        return () => { observer.disconnect(); media.removeEventListener('change', update); };
+      }, []);
+      return dark;
+    }
 
     function valueText(value) {
       if (value === null || value === undefined) return '—';
@@ -70,7 +302,6 @@ window.__ModuleLoader__.load({
     const sub = (...items) => h('div', { className: 'ab-row ab-sub' }, ...items);
     const heading = text => h('h3', { className: 'ab-card-title' }, text);
     const tag = text => h('span', { className: 'ab-tag' }, text);
-    const card = (title, ...items) => h('section', { className: 'ab-card' }, heading(title), ...items);
     const action = (text, onClick, disabled = false, className = 'ab-button') =>
       h('button', { type: 'button', onClick, disabled, className }, text);
     const select = (label, value, items, update, disabled) => h('select', {
@@ -81,8 +312,9 @@ window.__ModuleLoader__.load({
         className: 'ab-input', 'aria-label': label, placeholder, value, onChange: e => update(e.target.value),
       }));
     const choice = chosen => chosen?.customText ?? chosen?.label ?? '尚未采用';
-    const diff = item => row(item.entity + '.' + item.key + '　', valueText(item.from), ' → ', valueText(item.to),
-      item.evidenceId && sub('依据 ' + item.evidenceId));
+    const diff = (item, evidence = true) => block('diff', h('span', { className: 'ab-mono' }, item.entity + '.' + item.key),
+      valueText(item.from), icon('arrow', 14), h('strong', { className: 'ab-to' }, valueText(item.to)),
+      evidence !== false && item.evidenceId && chip('依据 ' + item.evidenceId));
     const obligation = item => row(item.text, item.due && '　期限 ' + item.due);
     const hash = image => !image ? '未登记' : image.existed ? image.hash?.slice(0, 12) + ' · ' + image.size + ' B' : '不存在';
     const pathsFor = d => [...new Set([...d.paths, ...d.evidence.map(item => item.uri).filter(Boolean)])];
@@ -103,15 +335,121 @@ window.__ModuleLoader__.load({
         children.get(parent).push(d);
       }
       const rows = [], visited = new Set();
-      const stack = (children.get(undefined) ?? []).map(d => [d, 0]).reverse();
+      const stack = (children.get(undefined) ?? []).map(d => ({ d, guides: [] })).reverse();
       while (stack.length) {
-        const [d, depth] = stack.pop();
+        const { d, guides, parentId } = stack.pop();
         if (visited.has(d.id)) continue;
         visited.add(d.id);
-        rows.push([d, depth]);
-        for (const child of (children.get(d.id) ?? []).slice().reverse()) stack.push([child, depth + 1]);
+        const next = children.get(d.id) ?? [];
+        rows.push({ d, guides, parentId, parent: next.length > 0 });
+        for (let i = next.length - 1; i >= 0; i--) {
+          stack.push({ d: next[i], parentId: d.id, guides: [...guides.slice(-4), i !== next.length - 1 && d.id] });
+        }
       }
-      return rows.concat(decisions.filter(d => !visited.has(d.id)).map(d => [d, 0]));
+      return rows.concat(decisions.filter(d => !visited.has(d.id)).map(d => ({ d, guides: [] })));
+    }
+
+    function Routes({ view, rows, current, waiting, query, file, filter, update, selectNode, go, busy, open, expand, folded, toggleBranch }) {
+      const [showFile, setShowFile] = useState(false);
+      const paths = [...new Set(view.decisions.flatMap(pathsFor))].sort();
+      const list = React.useRef(null);
+      const active = query.trim() || file || filter;
+      // Parent rows precede their children. Trace the selected branch in
+      // reverse and color each vertical segment only up to its chosen child.
+      const trail = new Set([current?.id]), stems = new Set();
+      if (!active) {
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].parentId && trail.has(rows[i].d.id)) trail.add(rows[i].parentId);
+        }
+      }
+      useEffect(() => {
+        const item = list.current?.querySelector('[aria-pressed="true"]');
+        if (!item) return;
+        const box = list.current.getBoundingClientRect(), pos = item.getBoundingClientRect();
+        if (pos.bottom > box.bottom || pos.top < box.top) list.current.scrollTop += pos.top - box.top - 12;
+      }, [current?.id, open, query, file, filter]);
+      function browse(event, index) {
+        if (busy) return;
+        const row = rows[index];
+        if (row.parent && !active && ((event.key === 'ArrowLeft' && !folded.has(row.d.id)) ||
+          (event.key === 'ArrowRight' && folded.has(row.d.id)))) {
+          event.preventDefault();
+          toggleBranch(row.d.id);
+          return;
+        }
+        const target = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1 }[event.key];
+        if (!Number.isInteger(target) || !rows[target]) return;
+        event.preventDefault();
+        selectNode(rows[target].d.id, true);
+        list.current?.querySelectorAll('.ab-node')[target]?.focus();
+      }
+      const count = active || folded.size ? rows.length + ' / ' + view.decisions.length : view.decisions.length;
+      const quick = waiting && h('button', { type: 'button', className: 'ab-flex ab-jump',
+        'aria-label': '交给你决定，前往 ' + waiting.title, disabled: busy, onClick: () => go(waiting.id) },
+      icon('time', 14), '待确认 ' + view.counts.openDecisions);
+      return h('nav', { className: 'ab-route' + (open ? ' ab-open' : ''), 'aria-label': '决策路线' },
+        block('route-head', block('between',
+          h('span', { className: 'ab-flex ab-wide ab-route-toggle' }, '决策路线', h('span', { className: 'ab-total' }, count)),
+          h('button', { type: 'button', className: 'ab-flex ab-mobile ab-route-toggle', 'aria-expanded': open,
+            'aria-label': open ? '收起决策路线' : '展开决策路线',
+            onClick: () => expand(!open) }, chevron(), '决策路线', h('span', { className: 'ab-total' }, count)),
+          quick || (current && h('span', { className: 'ab-mobile ab-sub ab-cut' }, current.title))),
+        block('filter',
+          block('search', icon('search', 16),
+            h('input', { type: 'text', value: query, 'aria-label': '搜索问题、选项或编号', placeholder: '搜索决策或文件',
+              onChange: e => update({ query: e.target.value }), disabled: busy }),
+            query && iconButton('清空搜索', 'close', () => update({ query: '' }), busy),
+            paths.length > 0 && iconButton('按文件筛选', 'file', () => {
+              if (file) update({ file: '' });
+              setShowFile(!showFile && !file);
+            }, busy, { 'aria-expanded': Boolean(file || showFile) })),
+          (file || showFile) && select('筛选文件', file, [['', '全部文件'], ...paths.map(p => [p, p])],
+            value => update({ file: value }), busy),
+          block('segments', ...[['', '全部'], ['live', '生效中'], ['past', '历史']].map(([id, name]) =>
+            h('button', { key: id, type: 'button', 'aria-pressed': filter === id, disabled: busy,
+              onClick: () => update({ filter: id }) }, name))))),
+        h('div', { className: 'ab-tree-scroll', role: 'group', 'aria-label': '决策树', ref: list },
+          ...rows.map(({ d, guides, parent, parentId }, index) => {
+            const onPath = !active && trail.has(d.id);
+            if (onPath) {
+              stems.delete(parentId);
+              if (d.id !== current.id) stems.add(d.id);
+            }
+            const depth = active ? 0 : guides.length;
+            const caption = d.handoff.waiting ? labelFor(d) : (badge(d) === 'past' ? labelFor(d) :
+              d.forkedFrom ? '改选' : ({ human: '手动', policy: '自动' })[d.resolvedBy] ?? '已采用');
+            return h('div', { className: 'ab-tree-item', key: d.id, style: { '--indent': depth * 20 + 'px' } },
+              !active && guides.map((line, i) => line && h('span', { key: i, className: stems.has(line) ? 'ab-stem is-path' : 'ab-stem', style: { '--x': 18 + i * 20 + 'px' } })),
+              depth > 0 && h('span', { className: onPath ? 'ab-elbow is-path' : 'ab-elbow', style: { '--x': -2 + depth * 20 + 'px' } }),
+              parent && !active && iconButton((folded.has(d.id) ? '展开' : '收起') + '分支 ' + d.id, 'next',
+                () => toggleBranch(d.id), busy, { className: 'ab-icon ab-fold', 'aria-expanded': !folded.has(d.id) }),
+              parent && !active && !folded.has(d.id) && h('span', { className: stems.has(d.id) ? 'ab-stem is-path' : 'ab-stem', style: { '--x': 18 + depth * 20 + 'px', top: '34px' } }),
+              h('button', { className: 'ab-node ab-' + badge(d) + (onPath ? ' is-path' : '') + (current?.id === d.id ? ' ab-selected' : ''),
+                'aria-pressed': current?.id === d.id, type: 'button', disabled: busy,
+                title: [d.id, d.question, d.chosen && choice(d.chosen)].filter(Boolean).join(' · '),
+                onClick: () => selectNode(d.id), onKeyDown: e => browse(e, index) },
+              state(d, true), h('span', { className: 'ab-grow' },
+                h('span', { className: 'ab-cut ab-title' }, d.title),
+                h('span', { className: 'ab-cut ab-caption' }, caption, d.chosen && ' · ' + choice(d.chosen)))));
+          }),
+          !rows.length && block('empty', sub('没有匹配的决策'), action('清除筛选', () => go(''), busy, 'ab-link'))),
+        block('route-summary ab-wide', view.counts.activeFacts + ' 条生效事实 · ' + view.counts.openObligations + ' 项待办'));
+    }
+
+    function Settings({ view, submit, busy, reload }) {
+      const { participation, auto } = view;
+      return h(React.Fragment, {},
+        view.scopes.length > 1 && select('范围', view.scopeId, view.scopes.map(s => [s.id, s.title ?? s.id]),
+          id => reload(id), busy),
+        block('choice', ...participation.modes.map(m => h('button', { key: m.id, type: 'button',
+          'aria-pressed': m.id === participation.mode, disabled: busy, onClick: () => {
+            if (m.id !== participation.mode) submit('set-participation', { mode: m.id }, '已切换后续决策的参与方式');
+          } }, h('strong', {}, m.label), sub(m.description.replaceAll('；', '。'))))),
+        sub('仅影响新提案。切换模式不会授予权限或确认待选问题。'),
+        auto.active ? sub((auto.paused ? '已暂停使用授权' : '已有授权') + ' · ' + auto.kind + ' · ' +
+          auto.entity + '.' + auto.key + ' · ' + auto.paths.join('、') + ' · 剩余 ' + auto.remaining + ' 次 · ' + auto.expiresAt)
+          : sub('暂无自动授权，当前需要人工确认。可在本地面板设置授权。'),
+        sub(view.project.name + ' · 范围 ' + view.scopeId + ' · 版本 ' + view.revision));
     }
 
     function Capture({ suggestions, submit, busy, pending }) {
@@ -124,8 +462,7 @@ window.__ModuleLoader__.load({
       const paths = values.paths.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
       const list = suggestions.map((item, index) => [item.id, (index + 1) + ' · ' +
         (item.quote ?? item.paths.join('、')).slice(0, 60)]);
-      return h('details', { className: 'ab-pointbox', open: suggestion && !pending ? true : undefined },
-        h('summary', {}, suggestions.length ? '可能遗漏的取舍 · ' + suggestions.length + ' 条建议' : '补录遗漏的决策点'),
+      return h('div', { className: 'ab-pointbox' },
         suggestions.length > 0 && select('选择补录建议', id, [...list, ['', '手动补录其他问题']], choose, busy),
         suggestion && row(suggestion.reasons.join('、'), '　',
           action('忽略此条', () => submit('dismiss-suggestion', { suggestionId: id }, '已忽略此条建议'), busy, 'ab-link')),
@@ -141,20 +478,35 @@ window.__ModuleLoader__.load({
           paths.length ? input('evidencePath', '已有依据文件', '如 requirements.md')
             : input('quote', '讨论原文', '摘录公开表达的要求或取舍，最多 500 字符', true),
           action('加入决策树，等待确认', () => submit('capture', { ...values, paths, suggestionId: suggestion?.id }, '已加入决策树'),
-            busy || !values.question || !values.baseline || !values.alternative || !(paths.length ? values.evidencePath : values.quote))));
+            busy || !values.question || !values.baseline || !values.alternative || !(paths.length ? values.evidencePath : values.quote), 'ab-button ab-primary')));
     }
 
-    function Custom({ decision: d, submit, busy }) {
-      const [text, setText] = useState(d.draft?.customText ?? '');
+    function Custom({ decision: d, submit, busy, onEdit, edits }) {
+      // In-progress input follows the node while browsing this snapshot. A
+      // project, scope, revision or session change gets a fresh set of inputs.
+      const saved = edits.get(d.id);
+      const [text, setText] = useState(saved?.text ?? d.draft?.customText ?? '');
       const templates = d.options.filter(item => item.changes.length);
       const convert = changes => changes.map(change => ({
         ...change, value: typeof change.to === 'string' ? change.to : JSON.stringify(change.to),
         type: typeof change.to === 'string' ? 'text' : 'scalar',
       }));
-      const [changes, setChanges] = useState(() => convert(d.draft?.changes.length ? d.draft.changes : templates[0]?.changes ?? []));
+      const [changes, setChanges] = useState(() => saved?.changes ??
+        convert(d.draft?.changes.length ? d.draft.changes : templates[0]?.changes ?? []));
+      const [expanded, setExpanded] = useState(Boolean(saved));
+      const [dirty, mark] = useState(Boolean(saved));
+      function modify(patch) {
+        const next = { text, changes, ...patch };
+        edits.set(d.id, next);
+        mark(true);
+        setText(next.text);
+        setChanges(next.changes);
+        setError('');
+        onEdit();
+      }
       const [error, setError] = useState('');
       function edit(index, patch) {
-        setChanges(items => items.map((item, i) => i === index ? { ...item, ...patch } : item));
+        modify({ changes: changes.map((item, i) => i === index ? { ...item, ...patch } : item) });
       }
       function save() {
         try {
@@ -164,45 +516,55 @@ window.__ModuleLoader__.load({
             return { ...change, to };
           });
           setError('');
-          submit('save-custom', { customText: text, changes: data, replaceDraft: Boolean(d.draft) }, '草稿已保存，请核对后确认');
+          submit('save-custom', { customText: text, changes: data, replaceDraft: Boolean(d.draft) }, '已保存草稿，尚未生效');
         } catch {
           setError('数值栏可输入数字、true、false 或 null。文字请选文本。');
         }
       }
-      return h('details', { className: 'ab-pointbox' },
-        h('summary', {}, d.draft ? '编辑或替换草稿' : '自定义我的选择'),
-        field('自定义原文', text, setText, '写下你想要的结果', true),
-        sub('可借用候选的字段，逐项修改目标值。不会自动继承候选的待办。删除全部变化可仅保存原文。'),
-        ...templates.map(item => action('借用 ' + item.id + ' 的字段', () => setChanges(convert(item.changes)), busy)),
+      return h('details', { className: 'ab-pointbox', open: expanded,
+        onToggle: e => setExpanded(e.currentTarget.open) },
+        h('summary', { onClick: onEdit }, icon('edit'), d.draft ? '编辑或替换草稿' : '自定义我的选择',
+          dirty && chip('未保存')),
+        field('自定义原文', text, value => modify({ text: value }), '写下你想要的结果', true),
+        sub('填写目标值后才能确认。可借用候选字段，候选里的待办不会一起添加。'),
+        ...templates.map(item => action('借用「' + item.label + '」的字段',
+          () => modify({ changes: convert(item.changes) }), busy)),
         ...changes.map((item, i) => h('div', { className: 'ab-option', key: i },
-          row(item.entity + '.' + item.key + '　原值 ' + valueText(item.from)),
+          block('between', h('strong', {}, item.entity + '.' + item.key),
+            action('移除', () => modify({ changes: changes.filter((_, index) => index !== i) }), busy, 'ab-link ab-muted')),
+          sub('原值　' + valueText(item.from) + ' · 依据 ' + (item.evidenceId ?? '未指定')),
           select('目标类型', item.type, [['text', '文本'], ['scalar', '数字、布尔或空值']], type => edit(i, { type }), busy),
-          field('目标值', item.value, value => edit(i, { value })), sub('依据 ' + (item.evidenceId ?? '未指定')),
-          action('移除此项', () => setChanges(items => items.filter((_, index) => index !== i)), busy))),
+          field('目标值', item.value, value => edit(i, { value })))),
+        dirty && sub('浏览节点时保留输入。刷新、提交或切换范围前请先保存草稿。'),
         error && h('div', { role: 'alert' }, error),
-        action(d.draft ? '替换现有草稿' : '保存自定义草稿', save, busy || !text.trim()));
+        action(d.draft ? '替换现有草稿' : '保存自定义草稿', save, busy || !text.trim(), 'ab-button ab-primary'));
     }
 
     function Impact({ preview: p, submit, busy }) {
       const [phrase, setPhrase] = useState('');
       const [target, setTarget] = useState(p.native ? 'native' : 'local');
       const required = 'revert ' + p.decisionId;
-      return h('div', { className: 'ab-pointbox' },
-        heading('改选影响 · 新节点 ' + p.forkId),
-        sub('将撤回 ' + p.decisions.length + ' 个决定。只恢复已登记的文件，外部操作和未登记的修改无法撤销。'),
-        ...p.decisions.map(d => row(d.scopeId + ' / ' + d.id + '　' + d.title + ' · ' + d.choice)),
-        ...p.files.map(f => row(f.path, f.changed ? ' · 将恢复' : ' · 内容相同', sub(hash(f.from) + ' → ' + hash(f.to)))),
-        ...p.facts.map(diff), ...p.obligations.map(o => row('撤回待办　', obligation(o))),
+      return h('div', { className: 'ab-block' },
+        block('box caution', '将撤回 ' + p.decisions.length + ' 个决定。只恢复已登记的文件，外部操作和未登记的修改无法撤销。'),
+        heading('受影响的决定 · 新节点 ' + p.forkId),
+        ...p.decisions.map(d => block('box', block('sub', d.scopeId + ' · ' + d.id), h('strong', {}, d.title), row(d.choice))),
+        p.files.length > 0 && heading('涉及文件 · ' + p.files.length),
+        ...p.files.map(f => h('details', { key: f.path, className: 'ab-why' },
+          h('summary', {}, chevron(), f.path, chip(f.changed ? '将恢复' : '内容相同')),
+          sub(hash(f.from) + ' → ' + hash(f.to)))),
+        p.facts.length > 0 && heading('事实变化 · ' + p.facts.length), ...p.facts.map(item => diff(item)),
+        p.obligations.length > 0 && heading('撤回待办 · ' + p.obligations.length), ...p.obligations.map(obligation),
+        heading('回退方式'),
         p.native ? select('回退方式', target, [['native', '回退并创建 DSH 子会话'], ['local', '只回退项目并创建改选节点']],
           value => { setTarget(value); setPhrase(''); }, busy) : sub('无法分叉当前对话 · ' + p.nativeUnavailable),
         target === 'native'
           ? sub('保留原会话。子会话继承至' + ({ creation: '提出问题', prompt: '用户原始消息', write: '写入调用' })[p.native.source] +
             '事件 #' + p.native.eventSeq + '（含）。改选后请在子会话继续。')
           : sub('仅回退决策、事实、待办和已登记文件。当前对话不变，可在新对话中使用续接摘要。'),
-        field('输入 ' + required + ' 确认', phrase, setPhrase),
+        block('action-box', field('输入 ' + required + ' 确认', phrase, setPhrase),
         action(target === 'native' ? '确认回退并分叉对话' : '确认回退并改选', () => submit('branch', {
           confirmation: phrase, planHash: p.planHash, target, nativeConfirmation: p.native?.confirmation,
-        }, '已回退，新节点等待你改选'), busy || phrase !== required));
+        }, '已回退，新节点等待你改选'), busy || phrase !== required, 'ab-button ab-danger')));
     }
 
     function brief(resume) {
@@ -221,81 +583,199 @@ window.__ModuleLoader__.load({
       ].join('\n');
     }
 
-    function Details({ d, load, submit, busy, go, continueDraft }) {
+    function Candidate({ o, recommended, chosen, selected, waiting, busy, pick }) {
+      const extras = Boolean(o.changes.length || o.outcomes.length || o.risks.length ||
+        o.costs.length || o.informationGain.length || o.obligations.length);
+      const values = (label, items) => items.length ? row(tag(label), items.join(' · ')) : null;
+      const note = o.recommendationReason || o.noChangeReason;
+      const title = '选择 ' + o.id + ' · ' + o.label;
+      return h('div', { className: 'ab-option' + (chosen ? ' ab-option-chosen' : '') },
+        h(waiting ? 'button' : 'div', { className: 'ab-pick', ...(waiting ? {
+          type: 'button', 'aria-label': title, 'aria-pressed': selected, disabled: busy, onClick: () => pick(o.id),
+        } : {}) },
+        h('span', { className: 'ab-actions' },
+          h('span', { className: 'ab-bullet' }, chosen || selected ? icon('check') : o.id.length === 1 ? o.id.toUpperCase() : o.id),
+          h('span', { className: 'ab-name' }, o.label), recommended && chip('推荐', 'good', 'star'),
+          chosen && chip('当时采用', 'good'), waiting && h('span', { className: 'ab-radio' })),
+        o.action !== o.label && h('span', { className: 'ab-note' }, o.action),
+        note && h('span', { className: 'ab-note' }, o.recommendationReason ? '推荐理由　' : '保留理由　', note),
+        o.statusQuo && !note && h('span', { className: 'ab-note' }, '保留现状')),
+        extras && h('details', { className: 'ab-breakdown', open: selected || undefined },
+          h('summary', {}, h('span', { className: 'ab-actions' }, '预计影响',
+            o.changes.length > 0 && chip(o.changes.length + ' 项变化'),
+            o.costs.length > 0 && chip(o.costs.length + ' 项代价'),
+            o.risks.length > 0 && chip(o.risks.length + ' 项风险', 'risk'),
+            o.obligations.length > 0 && chip(o.obligations.length + ' 项待办')), chevron()),
+          values('预计影响', o.outcomes), ...o.changes.map(diff), values('代价', o.costs),
+          values('风险', o.risks), values('可获得的信息', o.informationGain),
+          o.obligations.length > 0 && row(tag('附带待办'), ...o.obligations.map(obligation))));
+    }
+
+    function Evidence({ d, go, busy, parentName }) {
+      const changes = (name, item) => item?.changes?.length > 0 && block('box', h('strong', {}, name), ...item.changes.map(diff));
+      return h(React.Fragment, {},
+        heading('当前生效的事实和待办'),
+        !d.facts.length && !d.obligations.length && sub('此节点暂无生效事实或待办。'),
+        ...d.facts.map(f => row(h('span', { className: 'ab-mono' }, f.entity + '.' + f.key), '　', valueText(f.value))),
+        ...d.obligations.map(obligation),
+        changes('原路线的选择', d.originalChoice), changes('确认的变化', d.chosen),
+        d.draft && !d.handoff.waiting && block('box', tag('历史草稿'), d.draft.customText ??
+          d.options.find(o => o.id === d.draft.optionId)?.label, ...d.draft.changes.map(diff)),
+        heading('文件与依据'),
+        d.paths.length > 0 && row('计划目标　' + d.paths.join('、')),
+        sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
+        ...d.files.map(f => block('box', f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
+        ...d.evidence.map(e => block('box', e.id + ' · ' + (e.uri ?? '讨论摘录（来源未经独立核实）'),
+          e.quote && block('quote', e.quote), sub(e.hash))),
+        d.parents.length > 0 && block('trail', '依赖', ...d.parents.map(p =>
+          action(parentName(p), () => go(p.id, p.scopeId), busy, 'ab-link'))),
+        d.anchor && sub('对话位置　' + d.anchor.sessionId + ' · #' + d.anchor.eventSeq + ' · ' + (d.anchor.tool ?? '用户原始消息')),
+        d.branch?.childSessionId && sub('子会话　' + d.branch.childSessionId));
+    }
+
+    function Details({ d, load, submit, busy, go, continueDraft, position, navigate, total, successors, edits, parentName }) {
       const [pending, setPending] = useState(null);
       const [preview, setPreview] = useState(null);
       const [source, setSource] = useState(null);
       const [resume, setResume] = useState(null);
-      const waiting = d.handoff.waiting;
-      const compare = (label, selected) => row(h('strong', {}, label + '　'), choice(selected), ...selected.changes.map(diff));
-      const values = (title, items) => items.length ? row(tag(title), items.join(' · ')) : null;
-      const decide = (method, label, optionId) => action(label, () => setPending({ method, label, optionId }), busy);
+      const [tab, showTab] = useState('options');
+      const area = React.useRef(null);
+      const review = React.useRef(null);
+      const lastPick = React.useRef(null);
+      const activeReview = React.useRef(null);
+      useEffect(() => {
+        activeReview.current = pending;
+        return () => { activeReview.current = null; };
+      }, [pending]);
+      const waiting = d.handoff.waiting, live = d.status === 'committed';
+      const popup = preview || resume;
+      useEffect(() => {
+        if (area.current) area.current.scrollTop = 0;
+      }, [popup]);
+      useEffect(() => {
+        if (!pending || !review.current) return;
+        // Keep keyboard focus off the committing button until explicitly selected.
+        review.current.scrollIntoView({ block: 'nearest' });
+        review.current.focus({ preventScroll: true });
+      }, [pending]);
+      function dismiss() {
+        setPending(null);
+        lastPick.current?.focus?.();
+      }
+      function decide(method, optionId) {
+        lastPick.current = area.current?.ownerDocument.activeElement;
+        setPending({ method, optionId });
+      }
       const confirm = () => {
+        if (!pending || activeReview.current !== pending) return;
+        activeReview.current = null;
         setPending(null);
         submit(pending.method, { optionId: pending.optionId, replaceDraft: Boolean(d.draft) },
           pending.method === 'cancel' ? '已取消提案' : '已确认选择');
       };
-      const options = d.options.map(o => {
-        const chosen = d.chosen?.optionId === o.id;
-        const recommended = d.recommendedOptionId === o.id || o.recommended;
-        return h('div', { className: 'ab-option' + (chosen ? ' ab-option-chosen' : ''), key: o.id },
-          row(h('strong', {}, o.id + ' · ' + o.label), ' ', recommended && tag('推荐'), chosen && tag('当时采用')),
-          row(o.action), o.noChangeReason && sub('维持现状的理由　' + o.noChangeReason),
-          o.recommendationReason && sub('推荐理由　' + o.recommendationReason),
-          ...o.changes.map(diff), values('预计影响', o.outcomes), values('代价', o.costs),
-          values('风险', o.risks), values('可获得的信息', o.informationGain),
-          o.obligations.length > 0 && row(tag('附带待办'), ...o.obligations.map(obligation)),
-          waiting && decide('confirm-option', '选择 ' + o.id + ' · ' + o.label, o.id));
-      });
-      return card(d.id + '　' + d.title,
-        row(h('strong', {}, d.question)), row(tag(d.point.label), tag('风险 ' + d.risk), tag(STATUS[d.status])),
-        sub(d.point.reasons.join(' · ')), row(h('strong', {}, d.handoff.label), '　', d.handoff.reason),
-        d.routing && sub('提出时　' + ({ auto: '自动', critical: '关键处询问', every: '逐项确认' })[d.routing.mode]),
-        d.parents.length > 0 && row('依赖　', ...d.parents.map(p =>
-          action(p.scopeId + '/' + p.id, () => go(p.id, p.scopeId), busy, 'ab-link'))),
-        d.forkedFrom && row('改选自　', action(d.forkedFrom, () => go(d.forkedFrom), busy, 'ab-link')),
-        d.originalChoice && compare('旧路线', d.originalChoice),
-        d.chosen && compare('当时采用 · ' + (ORIGIN[d.resolvedBy] ?? '来源未知'), d.chosen),
-        d.draft && row(tag(waiting ? '待核对草稿' : '历史草稿'), d.draft.customText ??
-          d.options.find(o => o.id === d.draft.optionId)?.label, sub(d.draft.origin === 'author' ? '你填写的原文' : '模型转述',
-          d.draft.changes.length ? (d.draft.changesOrigin === 'author' ? ' · 你填写的变化' : ' · 模型整理的变化') : ''),
-          ...d.draft.changes.map(diff),
-          waiting && (d.draft.optionId || d.draft.changes.length
-            ? decide('confirm-draft', '确认使用草稿') : sub('需要补充目标值才能确认。'))),
-        heading('候选与预计影响'), ...options,
-        waiting && h(Custom, { decision: d, submit, busy }),
-        waiting && decide('cancel', '取消此提案'),
-        pending && h('div', { className: 'ab-confirm', role: 'group' },
-          row(d.id + '　' + pending.label),
-          d.draft && pending.method !== 'confirm-draft' && row('此操作会放弃待确认的草稿。'),
-          action(pending.method === 'cancel' ? '确认取消提案' : '选择并确认', confirm, busy),
-          action('再想想', () => setPending(null), busy)),
-        h('hr', { className: 'ab-rule' }), heading('当前生效的事实和待办'),
-        !d.facts.length && !d.obligations.length && sub('暂无'),
-        ...d.facts.map(f => row(f.entity + '.' + f.key + '　' + valueText(f.value))),
-        ...d.obligations.map(obligation),
-        heading('文件与依据'),
-        ...d.evidence.map(e => row(e.id + ' · ' + (e.uri ?? '讨论摘录（来源未经独立核实）'),
-          e.quote && h('div', { className: 'ab-quote' }, e.quote), sub(e.hash?.slice(0, 12)))),
-        d.paths.length > 0 && row('计划目标　' + d.paths.join('、')),
-        sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
-        ...d.files.map(f => row(f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
-        d.anchor && row('对话位置　' + d.anchor.sessionId + ' · #' + d.anchor.eventSeq + ' · ' + (d.anchor.tool ?? '用户原始消息'),
-          action('查看附近公开对话', () => load('source', setSource), busy)),
-        source && (source.length ? row(...source.map(m => row(tag(m.role === 'user' ? '你' : '助手'), m.text)))
-          : sub('附近没有可显示的公开对话。')),
-        d.branch && (d.branch.childSessionId ? row('子会话　' + d.branch.childSessionId)
-          : row('分叉日志 ' + d.branch.id + ' · ' + d.branch.status, sub('先核对会话列表。使用 /agent-beat branch ' +
-            d.forkedFrom + ' adopt <子会话编号> 认领已创建的会话。'))),
-        d.status === 'committed' && action('查看改选影响', () => load('preview', setPreview), busy),
+      const cancel = pending?.method === 'cancel';
+      const back = () => { setPreview(null); setResume(null); };
+      const tabButton = (id, title, name, label = title) => h('button', { type: 'button', disabled: busy,
+        'aria-pressed': tab === id, 'aria-label': label, onClick: () => {
+          setPending(null);
+          if (id === 'source' && !source) load('source', data => { setSource(data); showTab(id); });
+          else showTab(id);
+        } }, icon(name), title);
+      const draft = d.draft;
+      const draftLabel = draft?.customText ?? d.options.find(o => o.id === draft?.optionId)?.label;
+      const adoption = d.chosen && block('record' + (live ? '' : ' past'),
+        block(d.originalChoice ? 'compare' : 'result-line',
+          d.originalChoice && h('div', {}, action('原路线 · ' + d.forkedFrom, () => go(d.forkedFrom), busy, 'ab-link'),
+            block('was', choice(d.originalChoice))),
+          d.originalChoice && icon('arrow', 19),
+          h('div', {}, block('sub', (live && d.originalChoice ? '改选结果' : '当时采用') + ' · ' + (ORIGIN[d.resolvedBy] ?? '来源未知')),
+            h('strong', { className: 'ab-result' }, choice(d.chosen)))),
+        d.chosen.changes.length === 1 && diff(d.chosen.changes[0], false),
+        d.chosen.changes.length > 1 && sub('确认了 ' + d.chosen.changes.length + ' 项变化，详见结果与依据。'));
+      const related = d.parents.filter(p => p.id !== d.forkedFrom);
+      const header = h(React.Fragment, {},
+        block('between', tools(state(d), h('span', { className: 'ab-mono' }, d.id)),
+          block('flex ab-nav', iconButton('上一个决策', 'back', () => navigate(-1), busy || position < 1),
+            h('span', { className: 'ab-mono' }, (position + 1) + ' / ' + total),
+            iconButton('下一个决策', 'next', () => navigate(1), busy || position + 1 >= total))),
+        h('h2', { className: 'ab-question', 'aria-live': 'polite' }, d.question),
+        block('flex ab-meta', d.point.level === 'critical' && chip(d.point.label),
+          ['high','critical','medium'].includes(d.risk) && chip(riskName(d.risk), 'risk'),
+          d.title !== d.question && d.title,
+          d.forkedFrom && !d.chosen && action('改选自 ' + d.forkedFrom, () => go(d.forkedFrom), busy, 'ab-link')),
+        h('details', { className: 'ab-why' },
+          h('summary', {}, chevron(), waiting ? '为什么需要我决定？' : '查看决策原因'),
+          block('box', row(d.handoff.reason), ...d.point.reasons.map(reason => row(reasonText(reason))),
+            sub(d.point.label + ' · ' + riskName(d.risk), d.routing && ' · 提出时采用' +
+              ({ auto: '自动', critical: '关键处询问', every: '逐项确认' })[d.routing.mode]))),
+        related.length > 0 && block('trail', '依据', ...related.slice(0, 2).map(p =>
+          action(parentName(p), () => go(p.id, p.scopeId), busy, 'ab-link')),
+          related.length > 2 && action('全部 ' + related.length + ' 项依赖', () => {
+            setPending(null);
+            showTab('result');
+          }, busy, 'ab-link')),
+        adoption,
+        successors.length > 0 && block('trail', '后续改选', ...successors.map(s =>
+          action(s.id + ' · ' + labelFor(s), () => go(s.id), busy, 'ab-link'))),
+        waiting && d.originalChoice && block('box', '原路线　', choice(d.originalChoice), sub('请重新选择，或写下自己的方案。')),
+        d.branch && !d.branch.childSessionId && block('box caution', '分叉日志 ' + d.branch.id + ' · ' + d.branch.status,
+          sub('先核对会话列表。使用 /agent-beat branch ' + d.forkedFrom + ' adopt <子会话编号> 认领已创建的会话。')),
+        live && tools(d.forkedFrom && action('生成续接摘要', () => load('resume', setResume), busy, 'ab-button ab-primary'),
+          action('查看改选影响', () => load('preview', setPreview), busy, d.forkedFrom ? 'ab-button' : 'ab-button ab-primary')),
+        live && sub(d.forkedFrom ? '先核对摘要，再决定是否发送到新对话。' : '预览将受影响的决定和文件，确认后才会回退。'));
+      const reviewingDraft = pending?.method === 'confirm-draft';
+      const confirmation = pending && h('div', { className: 'ab-confirm', role: 'group', tabIndex: -1, ref: review,
+          'aria-label': '核对本次选择' },
+          !reviewingDraft && h('strong', {}, cancel ? '确定取消这个提案？' : '即将采用　' +
+            d.options.find(item => item.id === pending.optionId).label),
+          edits.has(d.id) && row('确认后会清除尚未保存的自定义内容。'),
+          draft && pending.method !== 'confirm-draft' && row('此操作会放弃待确认的草稿。'),
+          tools(action('再想想', dismiss, busy),
+            action(cancel ? '确认取消提案' : '选择并确认', confirm, busy, 'ab-button ' + (cancel ? 'ab-danger' : 'ab-primary'))));
+      const options = h('div', { hidden: tab !== 'options' },
+        waiting && draft && block('box', tag(reviewingDraft ? '即将采用的草稿' : '待核对草稿'), row(h('strong', {}, draftLabel)),
+          sub(draft.origin === 'author' ? '你填写的原文' : '模型转述',
+            draft.changes.length ? (draft.changesOrigin === 'author' ? ' · 你填写的变化' : ' · 模型整理的变化') : ''),
+          ...draft.changes.map(item => diff(item)),
+          reviewingDraft ? confirmation : draft.optionId || draft.changes.length ? action('核对草稿',
+            () => decide('confirm-draft'), busy, 'ab-button ab-primary') : sub('需要补充目标值才能确认。')),
+        waiting && !draft && sub('点击方案核对影响，确认后生效。'),
+        ...d.options.map(o => h(React.Fragment, { key: o.id }, h(Candidate, { o, waiting, busy,
+          chosen: d.chosen?.optionId === o.id, selected: pending?.optionId === o.id,
+          recommended: d.recommendedOptionId === o.id || o.recommended,
+          pick: id => decide('confirm-option', id) }),
+          pending?.optionId === o.id && confirmation)),
+        waiting && h(Custom, { decision: d, submit, busy, edits, onEdit: () => setPending(null) }),
+        waiting && action('取消此提案', () => decide('cancel'), busy, 'ab-link ab-muted'),
+        cancel && confirmation);
+      const content = popup ? h(React.Fragment, {},
+        action('‹ 返回决策', back, busy, 'ab-link'),
+        h('h2', { className: 'ab-question' }, preview ? '改选会影响什么？' : '核对续接摘要'),
+        sub(d.id + ' · ' + d.question),
         preview && h(Impact, { preview, busy, submit, key: preview.planHash }),
-        d.forkedFrom && d.status === 'committed' && action('生成续接摘要', () => load('resume', setResume), busy),
-        resume && (resume.choice ? row(sub('摘要含项目数据，请核对后再使用。可以复制到新对话。'),
-          h('textarea', { className: 'ab-input', rows: 10, readOnly: true, 'aria-label': '续接摘要', value: brief(resume) }),
+        resume && (resume.choice ? block('block', sub('摘要含项目数据，请核对后再使用。可以复制到新对话。'),
+          h('textarea', { className: 'ab-input', rows: 12, readOnly: true, 'aria-label': '续接摘要', value: brief(resume) }),
           d.branch?.childSessionId && continueDraft && row(
-            action('打开子会话并填入摘要', () => continueDraft(d.branch.childSessionId, resume), busy),
+            action('打开子会话并填入摘要', () => continueDraft(d.branch.childSessionId, resume), busy, 'ab-button ab-primary'),
             sub('仅填入空白草稿，不会自动发送或覆盖现有输入。')))
-          : sub('此节点的选择已被后续事实替代，请查看当前路线。')));
+          : sub('此节点的选择已被后续事实替代，请查看当前路线。'))) :
+        h(React.Fragment, {}, header,
+          h('div', { className: 'ab-tabs', role: 'group', 'aria-label': '查看决策信息' },
+            tabButton('options', waiting ? '选择方案' : '候选方案', 'options'),
+            tabButton('result', '结果与依据', 'file'),
+            d.anchor && tabButton('source', '原对话', 'chat', '查看附近公开对话')),
+          options,
+          tab === 'result' && h(Evidence, { d, go, busy, parentName }),
+          tab === 'source' && (source?.length ? source.map((m, index) => h('div', { className: 'ab-box', key: index },
+            h('strong', {}, m.role === 'user' ? '你' : '助手'), h('div', { style: { whiteSpace: 'pre-wrap' } }, m.text)))
+            : sub('附近没有可显示的公开对话。')));
+      return h('section', { className: 'ab-detail', ref: area, 'aria-label': '决策详情',
+        onKeyDown: e => {
+          if (e.key !== 'Escape' || busy || e.nativeEvent?.isComposing || (!pending && !popup)) return;
+          e.stopPropagation();
+          if (pending) dismiss();
+          else back();
+        } }, block('panel', content));
     }
 
     function createWorkbench(connection, client) {
@@ -310,12 +790,58 @@ window.__ModuleLoader__.load({
         const [updated, setUpdated] = useState(false);
         const flight = React.useRef(null);
         const stamp = React.useRef(null);
+        const [filter, setFilter] = useState('');
+        const [open, expand] = useState(false);
+        const [folded, setFolded] = useState(() => new Set());
+        const [drawer, show] = useState('');
+        const root = React.useRef(null);
+        const dark = useDarkTheme(root);
         const decisions = view?.decisions ?? [];
-        const filtered = decisions.filter(d => (!file || pathsFor(d).includes(file)) &&
-          (!query.trim() || visibleText(d).includes(query.trim().toLowerCase())));
-        const rows = useMemo(() => treeRows(decisions), [decisions]);
-        const shown = new Set(filtered.map(d => d.id));
-        const d = filtered.find(item => item.id === selected) ?? filtered.find(item => item.handoff.waiting) ?? filtered[0];
+        const edits = useMemo(() => new Map(), [view]);
+        const tree = useMemo(() => treeRows(decisions), [decisions]);
+        const titles = useMemo(() => new Map(decisions.map(item => [item.id, item.title])), [decisions]);
+        const word = query.trim().toLowerCase();
+        const hidden = new Set();
+        const rows = tree.filter(({ d, parentId }) => {
+          if (file || word || filter) return (!file || pathsFor(d).includes(file)) &&
+            (!word || visibleText(d).includes(word)) && (!filter || badge(d) === filter);
+          if (!folded.has(parentId) && !hidden.has(parentId)) return true;
+          hidden.add(d.id);
+          return false;
+        });
+        const waiting = decisions.find(item => item.handoff.waiting);
+        const visible = new Set(rows.map(row => row.d.id));
+        const d = rows.find(row => row.d.id === selected)?.d ??
+          rows.find(row => row.d.handoff.waiting)?.d ??
+          decisions.findLast(item => visible.has(item.id) && item.status === 'committed') ?? rows.at(-1)?.d;
+        const position = rows.findIndex(row => row.d.id === d?.id);
+        function toggleBranch(id) {
+          const next = new Set(folded);
+          if (folded.has(id)) next.delete(id);
+          else {
+            next.add(id);
+            const descendants = new Set([id]);
+            for (const row of tree) if (descendants.has(row.parentId)) descendants.add(row.d.id);
+            if (descendants.has(d.id)) selectNode(id, true);
+          }
+          if (!selected && !next.has(id)) choose(d.id);
+          setFolded(next);
+        }
+        function selectNode(id, keepOpen = false) {
+          if (flight.current) return;
+          choose(id);
+          if (!keepOpen) expand(false);
+          setError('');
+          setNotice('');
+        }
+        function update(values) {
+          if (flight.current) return;
+          if ('query' in values) setQuery(values.query);
+          if ('file' in values) setFile(values.file);
+          if ('filter' in values) setFilter(values.filter);
+          setNotice('');
+          choose('');
+        }
 
         async function call(method, input, controller) {
           const result = await connection.rpc.call(CHANNEL, method, { ...input, sessionId }, controller.signal);
@@ -364,6 +890,10 @@ window.__ModuleLoader__.load({
           choose(focus ?? '');
           setQuery('');
           setFile('');
+          setFilter('');
+          setFolded(new Set());
+          expand(false);
+          show(next.suggestions?.length && !next.decisions.length ? 'capture' : '');
           setView(next);
         }
         function reload(scopeId, focus) {
@@ -402,10 +932,10 @@ window.__ModuleLoader__.load({
           if (flight.current) return;
           if (scopeId !== view.scopeId) return reload(scopeId, id);
           setFile('');
+          setFilter('');
+          setFolded(new Set());
           setQuery('');
-          choose(id);
-          setError('');
-          setNotice('');
+          selectNode(id);
         }
         const binding = view && { scopeId: view.scopeId, expectedRevision: view.revision,
           snapshotKey: view.snapshotKey, decisionId: d?.id };
@@ -443,57 +973,59 @@ window.__ModuleLoader__.load({
             if (controller.signal.aborted) return;
             if (method !== 'set-participation' && !result?.applied) throw Error('未收到更改回执，请刷新核对。');
             await snapshot(controller, view.scopeId, result.forkId ?? result.decisionId ?? d?.id);
-            if (!controller.signal.aborted) setNotice(result.warning ?? (message + (result.childSessionId ? ' · 子会话 ' + result.childSessionId : '')));
+            if (!controller.signal.aborted) setNotice(result.warning ?? (message + (result.childSessionId ? ' · 已创建子会话' : '')));
           }, true);
         }
 
-        const header = h('div', { className: 'ab-titlebar' },
-          h('div', { className: 'ab-title' }, 'Agent Beat 决策树', view && sub(view.project.name + ' · r' + view.revision)),
-          action('刷新', () => reload(view?.scopeId, d?.id), busy));
-        const body = (...items) => h('div', { className: 'ab-workbench' },
+        const suggestions = view?.suggestions ?? [];
+        function toggle(id) {
+          show(drawer === id ? '' : id);
+          expand(false);
+        }
+        const mode = view?.participation.mode;
+        const participation = mode === 'auto' && !view.auto.active ? '自动 · 未授权' :
+          ({ auto: '授权内自动', critical: '关键处询问', every: '逐项确认' })[mode];
+        const header = h('div', { className: 'ab-top' },
+          block('brand', icon('branch', 22)),
+          block('grow', h('strong', { className: 'ab-cut' }, '决策树'), view && block('cut ab-sub', view.project.name,
+            view.scopeId !== 'default' && ' · ' + view.scopeId)),
+          block('tools ab-flex',
+            view && h('button', { className: 'ab-mode', type: 'button', 'aria-label': '参与方式 · ' + participation,
+              'aria-expanded': drawer === 'mode', onClick: () => toggle('mode'), disabled: busy }, icon('tune', 15), participation),
+            view && iconButton('补录遗漏的决策点', 'plus', () => toggle('capture'), busy, {
+              'aria-expanded': drawer === 'capture', className: 'ab-icon' + (suggestions.length ? ' ab-mark' : '') }),
+            iconButton('刷新', 'refresh', () => reload(view?.scopeId, d?.id), busy)));
+        const body = (...items) => h('div', { className: 'ab-workbench', ref: root, 'data-dark': dark ? '' : undefined },
           h('style', {}, CSS), header, error && h('div', { className: 'ab-error', role: 'alert' }, error),
-          notice && h('div', { className: 'ab-notice', role: 'status' }, notice),
-          updated && view && h('div', { className: 'ab-notice', role: 'status' },
+          notice && h('div', { className: 'ab-notice ab-between', role: 'status' }, notice,
+            iconButton('关闭提示', 'close', () => setNotice(''), false)),
+          updated && view && h('div', { className: 'ab-notice ab-update', role: 'status' },
             '决策、授权或补录建议有更新。请先保留未保存的输入，再刷新查看。'), ...items);
-        if (!view) return body(sub(busy ? '正在核对账本…' : '暂无可显示的决策'));
-        const { auto, participation, counts } = view;
-        const waiting = decisions.filter(item => item.handoff.waiting);
-        const paths = [...new Set(decisions.flatMap(pathsFor))].sort();
+        if (!view) return body(block('empty', sub(busy ? '正在核对账本…' : '暂无可显示的决策')));
         return body(
-          h('section', { className: 'ab-banner' },
-            view.scopes.length > 1 ? select('范围', view.scopeId, view.scopes.map(s => [s.id, s.title ?? s.id]),
-              id => reload(id), busy) : tag('范围 ' + view.scopeId),
-            sub(counts.activeFacts + ' 条现行事实 · ' + counts.openObligations + ' 项待办'),
-            h('div', { className: 'ab-modebar' }, heading('参与方式'),
-              select('参与方式', participation.mode, participation.modes.map(m => [m.id, m.label]),
-                mode => submit('set-participation', { mode }, '已切换后续决策的参与方式'), busy),
-              sub(participation.description)),
-            auto.active ? sub((auto.paused ? '已暂停使用授权' : '已有授权') + ' · ' + auto.kind + ' · ' +
-              auto.entity + '.' + auto.key + ' · ' + auto.paths.join('、') + ' · 剩余 ' + auto.remaining + ' 次 · ' + auto.expiresAt)
-              : sub('暂无自动授权。选择自动模式不会授予权限，可在本地面板设置授权。'),
-            action('交给你决定 ' + waiting.length + ' 个', () => go(waiting[0]?.id), busy || !waiting.length)),
-          h(Capture, { key: view.snapshotKey, suggestions: view.suggestions ?? [], busy, submit, pending: counts.openDecisions > 0 }),
-          h('div', { className: 'ab-grid' },
-            card('选择路线 · 显示 ' + filtered.length + ' / ' + decisions.length,
-              h('div', { className: 'ab-controls' },
-                field('搜索问题、选项或编号', query, value => { setQuery(value); choose(''); }, '也可搜索文件和事实字段'),
-                select('筛选文件', file, [['', '全部文件'], ...paths.map(p => [p, p])], value => { setFile(value); choose(''); }, busy)),
-              h('div', { className: 'ab-tree-scroll', role: 'group', 'aria-label': '决策树' },
-                ...rows.filter(([item]) => shown.has(item.id)).map(([item, depth]) => h('button', {
-                  key: item.id, type: 'button', 'aria-pressed': d?.id === item.id,
-                  className: 'ab-node' + (d?.id === item.id ? ' ab-selected' : '') +
-                    (['superseded', 'cancelled'].includes(item.status) ? ' past' : ''),
-                  style: { paddingLeft: (6 + Math.min(depth, 8) * 12) + 'px' }, disabled: busy,
-                  onClick: () => { choose(item.id); setError(''); setNotice(''); },
-                }, h('span', { className: 'ab-node-body' },
-                  h('span', { className: 'ab-node-title' }, item.forkedFrom ? '↳ 改选 ' : depth ? '└ ' : '', item.id + ' ' + item.title),
-                  h('span', { className: 'ab-node-line' }, item.handoff.label + ' · ' + choice(item.chosen)),
-                  h('span', { className: 'ab-node-line' }, item.forkedFrom && '来自 ' + item.forkedFrom,
-                    item.dependsOn.length > 0 && '依赖 ' + item.dependsOn.join('、')))))),
-              !filtered.length && sub('没有符合条件的决策。')),
-            d && h(Details, { key: view.snapshotKey + d.id + JSON.stringify([query, file]),
-              d, submit, load, go, busy,
-              continueDraft: d.anchor?.sessionId === sessionId ? continueDraft : null })));
+          suggestions.length > 0 && drawer !== 'capture' && h('div', { className: 'ab-notice ab-between' },
+            '可能遗漏了 ' + suggestions.length + ' 个取舍', action('查看建议', () => toggle('capture'), busy, 'ab-link')),
+          h('div', { className: 'ab-drawer', hidden: !drawer, onKeyDown: e => {
+            if (e.key === 'Escape' && !e.nativeEvent?.isComposing) { e.stopPropagation(); show(''); }
+          } },
+          block('between', h('strong', { className: 'ab-section' }, drawer === 'mode' ? '参与方式' :
+            suggestions.length ? '核对补录建议' : '补录遗漏的决策点'),
+          iconButton('收起面板', 'close', () => show(''), false)),
+          drawer === 'mode' && h(Settings, { view, submit, busy, reload }),
+          h('div', { hidden: drawer !== 'capture' },
+            h(Capture, { key: view.snapshotKey, suggestions, busy, submit, pending: view.counts.openDecisions > 0 }))),
+          !decisions.length ? block('empty', icon('branch', 38), h('strong', {}, '等待第一个决策'),
+            sub('助手提出方案后，你可以在这里选择或改选。'),
+            !drawer && action('补录一个问题', () => toggle('capture'), busy, 'ab-button')) :
+            block('main', h(Routes, { view, rows, current: d, waiting, query, file, filter, update, selectNode, go, busy, open, expand, folded, toggleBranch }),
+              d ? h(Details, { key: view.snapshotKey + d.id + JSON.stringify([query, file, filter]),
+                d, submit, load, go, busy, edits, position, total: rows.length,
+                parentName: p => titles.get(p.id) ?? p.scopeId + '/' + p.id,
+                successors: decisions.filter(item => item.forkedFrom === d.id),
+                navigate: delta => selectNode(rows[position + delta].d.id),
+                continueDraft: d.anchor?.sessionId === sessionId ? continueDraft : null }) :
+                block('empty', icon('search', 28), h('strong', {}, '没有匹配的决策'),
+                  action('清除筛选', () => go(''), busy, 'ab-link'))));
       }
 
       return function Workbench({ sessionId }) {

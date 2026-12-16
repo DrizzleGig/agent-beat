@@ -121,7 +121,7 @@ test('rendered client discards confirmations on navigation, shows the real choic
   await act(async () => { ui = Renderer.create(client('A')); });
   t.after(() => ui.unmount());
   const buttons = () => ui.root.findAllByType('button');
-  const find = label => buttons().find(b => b.children[0] === label);
+  const find = label => buttons().find(b => b.children[0] === label || b.props['aria-label'] === label);
   const wait = async predicate => {
     for (let i = 0; i < 100; i++) {
       if (predicate()) return;
@@ -194,4 +194,78 @@ test('reviewing one suggestion preserves the others without mixing scopes or con
     question: '另一个问题', baseline: '全部', alternative: '去重', paths: [] })).ok, true);
   assert.deepEqual((await get()).suggestions, []);
   assert.deepEqual((await readLedger(root)).decisions.map(d => d.evidence[0].quote), [use.quote, other.quote]);
+});
+
+
+test('a folded or filtered fork stays reachable, preserving input but never an old confirmation', async t => {
+  const root = await setup(t);
+  const rpc = host(new Map([['A', session('A', root)]]));
+  const get = async () => (await rpc('snapshot', { sessionId: 'A' })).value;
+  await rpc('capture', { ...stamp(await get()), paths: [], question: '要采用哪种口径？',
+    baseline: '按笔数', alternative: '按人数', quote: '每个人只算一次' });
+  await rpc('confirm-option', { ...stamp(await get()), optionId: 'change' });
+  const recorded = await get();
+  const preview = (await rpc('preview', stamp(recorded))).value;
+  const forked = await rpc('branch', { ...stamp(recorded), target: 'local',
+    confirmation: 'revert ' + preview.decisionId, planHash: preview.planHash });
+  assert.equal(forked.ok, true);
+  const model = await get();
+  const [old, fork] = model.decisions;
+  assert.equal(fork.forkedFrom, old.id);
+  const calls = [];
+  const build = await loadClient(async method => {
+    calls.push(method);
+    return { ok: true, value: model };
+  });
+  let ui;
+  await act(async () => { ui = Renderer.create(build('A')); });
+  t.after(() => ui.unmount());
+  const buttons = () => ui.root.findAllByType('button');
+  const find = label => buttons().find(b => b.props['aria-label'] === label || b.children.includes(label));
+  const press = label => act(() => find(label).props.onClick());
+  const input = (label, value) => act(() => ui.root.findByProps({ 'aria-label': label }).props.onChange({ target: { value } }));
+  const current = () => buttons().find(b => b.props.className?.startsWith('ab-node ') && b.props['aria-pressed']);
+  const jump = '交给你决定，前往 ' + fork.title;
+  const option = '选择 change · 按人数';
+  assert.equal(current().props.title, fork.id + ' · ' + fork.question);
+  input('自定义原文', '按活跃账号');
+  input('目标值', '账号');
+  press(option);
+  const previousConfirm = find('选择并确认').props.onClick;
+  press('收起分支 ' + old.id);
+  assert.ok(current().props.title.startsWith(old.id));
+  assert.equal(find('选择并确认'), undefined);
+  press('历史');
+  input('搜索问题、选项或编号', '无此结果');
+  assert.equal(current(), undefined);
+  press(jump);
+  assert.ok(current().props.title.startsWith(fork.id));
+  assert.ok(find('收起分支 ' + old.id));
+  assert.equal(ui.root.findByProps({ 'aria-label': '自定义原文' }).props.value, '按活跃账号');
+  assert.equal(ui.root.findByProps({ 'aria-label': '目标值' }).props.value, '账号');
+  assert.equal(find('选择并确认'), undefined);
+  act(() => previousConfirm());
+  assert.deepEqual(calls, ['snapshot']);
+
+  press(option);
+  const first = find('选择并确认').props.onClick;
+  press('选择 keep · 按笔数');
+  assert.equal(find(option).props['aria-pressed'], false);
+  act(() => first());
+  press('结果与依据');
+  assert.equal(find('选择并确认'), undefined);
+  press('选择方案');
+  assert.equal(ui.root.findByProps({ 'aria-label': '目标值' }).props.value, '账号');
+  act(() => current().props.onKeyDown({ key: 'ArrowUp', preventDefault() {} }));
+  assert.ok(current().props.title.startsWith(old.id));
+  press('下一个决策');
+  assert.ok(current().props.title.startsWith(fork.id));
+  press(option);
+  act(() => ui.root.findByProps({ 'aria-label': '决策详情' }).props.onKeyDown({ key: 'Escape', stopPropagation() {} }));
+  assert.equal(find('选择并确认'), undefined);
+  assert.deepEqual(calls, ['snapshot']);
+  await act(async () => { find('刷新').props.onClick(); });
+  assert.equal(ui.root.findByProps({ 'aria-label': '自定义原文' }).props.value, '');
+  assert.deepEqual(calls, ['snapshot', 'snapshot']);
+  assert.equal((await readLedger(root)).revision, model.revision);
 });
