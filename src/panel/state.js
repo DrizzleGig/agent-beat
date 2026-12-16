@@ -72,6 +72,7 @@ export async function panelStateFromLedger(root, ledger, { scopeId = 'default' }
     },
     tree: { nodes },
     timeline,
+    participation: status.participation,
     auto: autoView(status.auto),
   };
 }

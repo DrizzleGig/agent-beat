@@ -60,6 +60,19 @@
           <button id="create-template" class="ghost" type="button">恢复模板</button>
         </div>
       </details>
+      <details class="box write-box" id="mode-box">
+        <summary>参与方式</summary>
+        <p class="small muted" id="mode-summary"></p>
+        <label for="mode-select">后续决策点
+          <select id="mode-select">
+            <option value="auto">全自动（授权内）</option>
+            <option value="critical">关键处询问</option>
+            <option value="every">逐项确认</option>
+          </select>
+        </label>
+        <p class="small muted">切换不会新增授权，已经等你确认的决定仍需处理。</p>
+        <button id="mode-btn" class="ghost" type="button">切换参与方式</button>
+      </details>
       <details class="box write-box" id="grant-box">
         <summary>自动选择授权</summary>
         <p class="small muted">仅对之后的新提案生效，最多 5 次或 30 分钟；目标文件、类型与事实键必须完全匹配，高风险和受保护路径不能授权。当前授权状态见页首。</p>

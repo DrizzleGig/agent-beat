@@ -78,14 +78,15 @@ test('workbench RPC is owner-only and serves snapshot plus fork impact preview',
   assert.ok(snapshotDecision.files[0].before.hash);
   assert.ok(snapshotDecision.files[0].after.hash);
 
-  const preview = await handler.fn('preview', { sessionId: 'session-1', decisionId: id }, signal, owner);
+  const preview = await handler.fn('preview', { sessionId: 'session-1', scopeId: 'default', snapshotKey: snapshot.value.snapshotKey,
+    expectedRevision: snapshot.value.revision, decisionId: id }, signal, owner);
   assert.equal(preview.ok, true, JSON.stringify(preview));
   assert.equal(preview.value.previewOnly, true);
   assert.equal(preview.value.decisionId, id);
   assert.ok(Array.isArray(preview.value.files));
 
   const mode = await handler.fn('set-participation', {
-    sessionId: 'session-1', mode: 'every', expectedRevision: snapshot.value.revision,
+    sessionId: 'session-1', mode: 'every', scopeId: 'default', snapshotKey: snapshot.value.snapshotKey, expectedRevision: snapshot.value.revision,
   }, signal, owner);
   assert.equal(mode.ok, true, JSON.stringify(mode));
   assert.equal(mode.value.mode, 'every');
@@ -111,7 +112,7 @@ test('workbench RPC is owner-only and serves snapshot plus fork impact preview',
   assert.equal(pendingView.handoff.waiting, true);
   const confirmed = await handler.fn('confirm-option', {
     sessionId: 'session-1', decisionId: pending.decision.id, optionId: 'a',
-    expectedRevision: pendingSnapshot.value.revision,
+    scopeId: 'default', snapshotKey: pendingSnapshot.value.snapshotKey, expectedRevision: pendingSnapshot.value.revision,
   }, signal, owner);
   assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
   assert.equal(confirmed.value.status, 'committed');
@@ -119,7 +120,7 @@ test('workbench RPC is owner-only and serves snapshot plus fork impact preview',
   assert.equal((await readLedger(root)).requests.at(-1).confirmedBy, 'dsh-client');
   const guestConfirm = await handler.fn('confirm-option', {
     sessionId: 'session-1', decisionId: pending.decision.id, optionId: 'b',
-    expectedRevision: pendingSnapshot.value.revision,
+    scopeId: 'default', snapshotKey: pendingSnapshot.value.snapshotKey, expectedRevision: pendingSnapshot.value.revision,
   }, signal, { principal: { kind: 'guest' } });
   assert.equal(guestConfirm.ok, false);
 });

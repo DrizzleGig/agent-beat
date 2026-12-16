@@ -10,6 +10,8 @@
 // through the independent terminal (or another trusted human entry point).
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { digest } from '../../core/snapshots.js';
+import { checkBaseline, fileVersions, observeEdit, messageChoices, createSuggestions, publicText } from './observation.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { artifactFor, artifactOperation } from '../../core/artifacts.js';
 import { gateProject, verifyDecision } from '../../core/decisions.js';
@@ -17,7 +19,7 @@ import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
 import { pathKey } from '../../core/paths.js';
 import { toPosix } from '../../core/schema.js';
-import { gateProjectSync } from '../../core/sync.js';
+import { readLedgerSync, evaluateSync } from '../../core/sync.js';
 import { parseApplyPatch } from '../apply-patch.js';
 import { reasonText, safeCode } from '../host-errors.js';
 import {
@@ -97,6 +99,40 @@ export function createHostAdapter(ctx, config = {}) {
   const claims = new WeakMap();
   const leases = new Map();
   const ownerId = randomUUID();
+  const suggestions = createSuggestions();
+  const prompts = new WeakMap();
+
+  // Assistant text is advisory only. Never create or confirm a decision here.
+  function onSessionEvent(session, event) {
+    try {
+      if (!session?.id || !Number.isSafeInteger(event?.seq) || event.seq < 0) return;
+      if (event.type === 'user/message') {
+        const text = publicText(event);
+        if (!text) return;
+        const project = projectForAgent({ session });
+        prompts.delete(session);
+        if (project) prompts.set(session, { root: project.root, eventSeq: event.seq, promptHash: digest(text) });
+        return;
+      }
+      const choices = messageChoices(event);
+      if (!choices.length) return;
+      const project = projectForAgent({ session });
+      if (!project) return;
+      const ledger = readLedgerSync(project.root);
+      const fresh = choices.filter(choice => !ledger.decisions.some(d => d.scopeId === options.scopeId &&
+        (choice.quote.includes(d.id) || d.evidence.some(e => e.quote === choice.quote))));
+      const prompt = prompts.get(session);
+      const anchor = prompt?.root === project.root && prompt.eventSeq < event.seq
+        ? { sessionId: session.id, eventSeq: prompt.eventSeq, promptHash: prompt.promptHash, tool: null, callId: null }
+        : null;
+      suggestions.add(session, ledger, fresh.map(choice => ({
+        scopeId: options.scopeId, paths: [], ...choice, messageSeq: event.seq, anchor,
+      })));
+    } catch {
+      // A failed hint must not interrupt the host or become a decision.
+    }
+  }
+  const fingerprint = exec => createHash('sha256').update(JSON.stringify([exec.name, exec.arguments])).digest('hex');
 
   async function releaseLease(exec, claim = claims.get(exec)) {
     if (!claim?.operationId) return;
@@ -277,11 +313,11 @@ export function createHostAdapter(ctx, config = {}) {
   }
 
   function isMcpPlan(exec) {
-    return exec.name === `mcp__${options.mcpServerName}__beat_plan`;
+    return exec.name === 'beat_plan' || exec.name === `mcp__${options.mcpServerName}__beat_plan`;
   }
 
   function isMcpPlanOrNext(exec) {
-    return isMcpPlan(exec) || exec.name === `mcp__${options.mcpServerName}__beat_next`;
+    return isMcpPlan(exec) || exec.name === 'beat_next' || exec.name === `mcp__${options.mcpServerName}__beat_next`;
   }
 
   function mcpPayload(result) {
@@ -300,7 +336,7 @@ export function createHostAdapter(ctx, config = {}) {
 
   async function recordCreatingCall(exec, result) {
     if (!isMcpPlanOrNext(exec) || result?.isError === true) return;
-    const payload = mcpPayload(result);
+    const payload = ['beat_plan', 'beat_next'].includes(exec.name) ? result?.value : mcpPayload(result);
     if (!payload || payload.ok !== true || typeof payload.decision?.id !== 'string' ||
         !payload.decision.id.trim()) return;
     const project = await projectForExec(exec);
@@ -355,9 +391,19 @@ export function createHostAdapter(ctx, config = {}) {
     if (!targets) return denial('INVALID_INPUT', SAFE_MESSAGES.INVALID_INPUT);
     const gateInput = gateInputFor(targets);
 
-    let verdict;
+    let verdict, current, versions;
     try {
-      verdict = await gateProject(project.root, { scopeId: options.scopeId, ...gateInput });
+      current = await readLedger(project.root);
+      verdict = await gateProject(project.root, { scopeId: options.scopeId, ...gateInput }, { ledger: current });
+      if (verdict.allowed) {
+        versions = fileVersions(project.root, targets.paths);
+        const signals = observeEdit(project.root, exec, targets.paths);
+        if (signals.length) {
+          suggestions.add(exec.agent?.session, current, [{ scopeId: options.scopeId, paths: targets.paths, signals }]);
+          return denial('DECISION_REQUIRED', '发现尚未登记的取舍（' + signals.map(s => s.label).join('、') +
+            '）。先用 beat_plan 提交实际备选、依据和目标，等待决定后再执行。');
+        }
+      }
     } catch (error) {
       return denialFromError(error);
     }
@@ -365,7 +411,7 @@ export function createHostAdapter(ctx, config = {}) {
       claims.set(exec, {
         root: project.root, scopeId: options.scopeId, decisionId: null, operationId: null,
         tool: exec.name, gateInput, paths: targets.paths, cwd: project.cwd,
-        revision: verdict.revision,
+        revision: verdict.revision, signature: fingerprint(exec), projectId: current.project.id, versions,
       });
       return next();
     }
@@ -377,8 +423,10 @@ export function createHostAdapter(ctx, config = {}) {
 
     try {
       const ledger = await readLedger(project.root);
+      if (ledger.integrity.ledgerHash !== current.integrity.ledgerHash) return denial('REVISION_CONFLICT', SAFE_MESSAGES.REVISION_CONFLICT);
       const artifact = artifactFor(ledger, decisionId);
       const decision = ledger.decisions.find(item => item.id === decisionId);
+      if (decision?.scopeId !== options.scopeId) return denial('OPERATION_MISMATCH', '该决定属于另一个范围');
       let operationId;
       if (artifact?.status === 'prepared') {
         operationId = artifact.id;
@@ -394,7 +442,7 @@ export function createHostAdapter(ctx, config = {}) {
             'DSH 适配器只自动准备目标与已提交决定整组完全一致的写前快照；部分目标或组外目标需先处理决定');
         }
         operationId = operationIdFor(exec);
-        await artifactOperation(project.root, { id: decisionId, operationId, phase: 'prepare' });
+        await artifactOperation(project.root, { id: decisionId, operationId, phase: 'prepare', expectedRevision: ledger.revision });
       }
       const checked = await gateProject(project.root, {
         scopeId: options.scopeId, tool: 'write', paths: targets.paths, operationId,
@@ -409,7 +457,7 @@ export function createHostAdapter(ctx, config = {}) {
       claims.set(exec, {
         root: project.root, scopeId: options.scopeId, decisionId, operationId,
         tool: exec.name, gateInput, paths: targets.paths, cwd: project.cwd,
-        revision: checked.revision,
+        revision: checked.revision, signature: fingerprint(exec), projectId: ledger.project.id,
       });
       leases.set(operationId, exec);
       return next();
@@ -419,15 +467,21 @@ export function createHostAdapter(ctx, config = {}) {
   }
 
   function guard(exec) {
+    const claim = claims.get(exec);
+    if (claim && exec.name !== claim.tool) {
+      claims.delete(exec);
+      void releaseLease(exec, claim);
+      return reasonText('OPERATION_MISMATCH');
+    }
     if (!guarded(exec)) {
       if (blockedUncovered(exec)) {
         return reasonText('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，当前 profile 的 blockUncoveredWrites 已拒绝');
       }
       return undefined;
     }
-    const claim = claims.get(exec);
     if (claim) {
       const deny = (text) => {
+        claims.delete(exec);
         void releaseLease(exec, claim);
         return text;
       };
@@ -442,14 +496,27 @@ export function createHostAdapter(ctx, config = {}) {
       if (!current) return deny(reasonText('DSH_CWD_CHANGED', SAFE_MESSAGES.DSH_CWD_CHANGED));
       let verdict;
       try {
-        verdict = gateProjectSync(claim.root, { scopeId: options.scopeId, ...claim.gateInput });
+        if (foreignHost(exec) || claim.signature !== fingerprint(exec)) return deny(reasonText('OPERATION_MISMATCH'));
+        const ledger = readLedgerSync(claim.root);
+        if (ledger.project.id !== claim.projectId) return deny(reasonText('PROJECT_CHANGED'));
+        verdict = evaluateSync(claim.root, { scopeId: options.scopeId, ...claim.gateInput }, ledger);
+        if (verdict.allowed && !claim.operationId && claim.versions !== fileVersions(claim.root, claim.paths)) {
+          return deny(reasonText('ARTIFACT_DRIFT', SAFE_MESSAGES.ARTIFACT_DRIFT));
+        }
+        if (claim.operationId && claim.scopeId === options.scopeId && claim.revision === verdict.revision &&
+            verdict.code === 'ARTIFACT_REQUIRED' && verdict.decisionIds.includes(claim.decisionId)) {
+          const artifact = ledger.artifacts.find(a => a.id === claim.operationId && a.status === 'prepared' &&
+            a.decisionId === claim.decisionId);
+          if (!artifact || leases.get(claim.operationId) !== exec) return deny(reasonText('OPERATION_MISMATCH'));
+          checkBaseline(claim.root, artifact.files);
+          return undefined;
+        }
       } catch (error) {
         const code = safeCode(error);
         return deny(reasonText(code, SAFE_MESSAGES[code]));
       }
-      if (verdict.allowed) return undefined;
-      if (claim.operationId && claim.scopeId === options.scopeId && claim.revision === verdict.revision) {
-        return undefined;
+      if (verdict.allowed && !claim.operationId) {
+        return claim.revision === verdict.revision ? undefined : deny(reasonText('REVISION_CONFLICT'));
       }
       return deny(reasonText(verdict.code, SAFE_MESSAGES[verdict.code] ?? verdict.message, verdict.decisionIds));
     }
@@ -460,7 +527,11 @@ export function createHostAdapter(ctx, config = {}) {
     if (!targets) return reasonText('INVALID_INPUT', SAFE_MESSAGES.INVALID_INPUT);
     let verdict;
     try {
-      verdict = gateProjectSync(project.root, { scopeId: options.scopeId, ...gateInputFor(targets) });
+      const ledger = readLedgerSync(project.root);
+      verdict = evaluateSync(project.root, { scopeId: options.scopeId, ...gateInputFor(targets) }, ledger);
+      if (verdict.allowed && observeEdit(project.root, exec, targets.paths).length) {
+        return reasonText('DECISION_REQUIRED', '请先用 beat_plan 记录取舍');
+      }
     } catch (error) {
       const code = safeCode(error);
       return reasonText(code, SAFE_MESSAGES[code]);
@@ -552,7 +623,7 @@ export function createHostAdapter(ctx, config = {}) {
     return next();
   }
 
-  return { options, preExecute, guard, postExecute, projectForAgent };
+  return { options, preExecute, guard, postExecute, projectForAgent, suggestions, onSessionEvent };
 }
 
 export function apply(ctx, config = {}) {
@@ -563,6 +634,7 @@ export function apply(ctx, config = {}) {
   ctx.tools.guard(adapter.guard);
   ctx.on('tools/pre-execute', adapter.preExecute);
   ctx.on('tools/post-execute', adapter.postExecute);
+  ctx.on('session/event', adapter.onSessionEvent);
 
   const installCommand = (serviceCtx) => {
     const commands = (typeof serviceCtx?.get === 'function' ? serviceCtx.get('commands') : undefined) ??
@@ -579,7 +651,7 @@ export function apply(ctx, config = {}) {
     installCommand(ctx);
     installSkill(ctx);
   }
-  registerWorkbench(ctx, { projectForAgent: adapter.projectForAgent, scopeId: adapter.options.scopeId });
+  registerWorkbench(ctx, { suggestions: adapter.suggestions, projectForAgent: adapter.projectForAgent, scopeId: adapter.options.scopeId });
 }
 
 function installSkill(serviceCtx) {

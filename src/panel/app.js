@@ -116,8 +116,15 @@ function renderHeader() {
   const outputs = snapshot.context.outputs.length;
   $('summary').textContent = facts + ' 条生效事实 · ' + obligations + ' 项开放待办 · ' +
     pending + ' 个待确认问题 · ' + outputs + ' 个产物';
+  const participation = snapshot.participation;
+  if ($('mode-select').dataset.revision !== String(snapshot.revision)) {
+    $('mode-select').value = participation.mode;
+    $('mode-select').dataset.revision = String(snapshot.revision);
+  }
+  $('mode-summary').textContent = participation.label + ' · ' + participation.description;
+  $('summary').textContent += ' · ' + participation.label;
   $('auto').textContent = snapshot.auto
-    ? '自动授权 ' + snapshot.auto.id + ' · ' + snapshot.auto.kind + ' · ' +
+    ? (participation.mode === 'every' ? '已暂停使用授权 ' : '自动授权 ') + snapshot.auto.id + ' · ' + snapshot.auto.kind + ' · ' +
       snapshot.auto.entity + ' / ' + snapshot.auto.key + ' · 剩余 ' + snapshot.auto.remaining +
       ' 次 · 到期 ' + snapshot.auto.expiresAt
     : '自动授权未启用';
@@ -629,6 +636,21 @@ async function createDecisionFromPanel() {
   $('note').textContent = response.automation?.applied
     ? '决定 ' + response.decisionId + ' 已创建，并按当前自动授权直接采用'
     : '决定 ' + response.decisionId + ' 已创建，等待确认';
+}
+
+async function changeParticipation() {
+  if (!snapshot || applying) return;
+  const mode = $('mode-select').value;
+  const choice = snapshot.participation.modes.find(item => item.id === mode);
+  if (!choice || choice.active) return;
+  const phrase = 'mode ' + mode;
+  const revision = snapshot.revision;
+  const typed = window.prompt(choice.label + ' · ' + choice.description + '\n输入 ' + phrase + ' 确认', '');
+  if (typed?.trim() !== phrase) return;
+  const response = await submitMutation('/api/participation', {
+    mode, expectedRevision: revision, confirmation: phrase,
+  }, '切换参与方式');
+  if (response) await loadState();
 }
 
 async function grantAutoFromPanel() {
@@ -1235,6 +1257,7 @@ $('visual-options').addEventListener('click', event => {
     button.closest('[data-role="option"]').remove();
   }
 });
+$('mode-btn').addEventListener('click', () => { void changeParticipation(); });
 $('grant-btn').addEventListener('click', () => { void grantAutoFromPanel(); });
 $('revoke-auto-btn').addEventListener('click', () => { void revokeAutoFromPanel(); });
 if (!$('create-json').value) $('create-json').value = planTemplate();

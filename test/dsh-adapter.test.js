@@ -829,3 +829,169 @@ test('an expired artifact lease is reclaimable by another owner', async t => {
   await releaseDshArtifactLease(root, { operationId, ownerId: 'second-owner' });
   assert.equal((await readDshAnchors(root)).leases.length, 0);
 });
+
+test('the last guard detects user edits between preparation and dispatch', async t => {
+  const root = await setup(t);
+  await choose(root);
+  const ctx = fakeContext(root);
+  apply(ctx, {});
+  const exec = execFor('write', '接口.txt', 910);
+  assert.equal((await ctx.handlers['tools/pre-execute'](exec, allow)).kind, 'allow');
+  await writeFile(join(root, '接口.txt'), '用户的其他编辑');
+  assert.match(ctx.guards[0](exec), /ARTIFACT_DRIFT/);
+  assert.equal(await readFile(join(root, '接口.txt'), 'utf8'), '用户的其他编辑');
+});
+
+test('unplanned visible trade-offs request a proposal without treating formatting as a choice', async t => {
+  const root = await setup(t);
+  const ctx = fakeContext(root);
+  apply(ctx, {});
+  await writeFile(join(root, 'notes.md'), '默认开启同步\n');
+  const pre = content => ctx.handlers['tools/pre-execute'](execWith('write', { file_path: 'notes.md', content }, 911), allow);
+  assert.equal((await pre('  默认开启同步   \n')).kind, 'allow');
+  const denied = await pre('默认关闭同步，取消支持旧版本');
+  assert.equal(denied.kind, 'deny');
+  assert.match(denied.reason, /DECISION_REQUIRED.*beat_plan/);
+  assert.equal((await readLedger(root)).decisions.length, 0);
+});
+
+test('an ordinary delegated choice receives a real file checkpoint on execution', async t => {
+  const root = await setup(t);
+  const { authorizeAuto } = await import('../src/core/delegations.js');
+  await authorizeAuto(root, { scopeId: 'default', kind: 'content', paths: ['接口.txt'],
+    entity: 'api', key: 'version', expectedRevision: (await readLedger(root)).revision },
+  async () => true, 'local-terminal');
+  const choice = await planDecision(root, { ...proposal(), kind: 'content' });
+  assert.equal(choice.automation.applied, true);
+  const ctx = fakeContext(root);
+  apply(ctx, {});
+  const exec = execFor('write', '接口.txt', 912);
+  assert.equal((await ctx.handlers['tools/pre-execute'](exec, allow)).kind, 'allow');
+  assert.equal(ctx.guards[0](exec), undefined);
+  await writeFile(join(root, '接口.txt'), afterBytes);
+  await ctx.handlers['tools/post-execute'](exec, { isError: false }, accept);
+  const ledger = await readLedger(root);
+  assert.equal(ledger.artifacts[0].decisionId, choice.decision.id);
+  assert.equal(ledger.artifacts[0].status, 'recorded');
+  assert.equal(ledger.requests[0].origin, 'policy');
+});
+test('native beat_plan records the exact proposal event without a subsequent file write', async t => {
+  const root = await setup(t);
+  const ctx = fakeContext(root);
+  apply(ctx, {});
+  const name = 'beat_plan';
+  const args = { ...proposal([]), kind: 'content', expectedRevision: 0,
+    evidence: [{ id: 'doc', kind: 'statement', quote: '采用新版术语' }] };
+  const exec = execWith(name, args, 920, {
+    events: [{ seq: 5, type: 'tool/call', data: { name, callId: 'call-920' } }],
+  });
+  const payload = await ctx.registeredTools.find(tool => tool.name === name).execute(args, exec);
+  assert.equal(payload.ok, true);
+  await ctx.handlers['tools/post-execute'](exec, { isError: false, value: payload }, accept);
+  const [anchor] = (await readDshAnchors(root)).creationAnchors;
+  assert.equal(anchor.eventSeq, 5);
+  assert.equal(anchor.tool, name);
+  assert.equal(anchor.decisionId, payload.decision.id);
+});
+
+test('an ordinary edit also protects intervening user changes without adding a decision', async t => {
+  const root = await setup(t);
+  const ctx = fakeContext(root);
+  apply(ctx, {});
+  const edit = execFor('write', 'notes.md', 921);
+  assert.equal((await ctx.handlers['tools/pre-execute'](edit, allow)).kind, 'allow');
+  await writeFile(join(root, 'notes.md'), '其他编辑');
+  assert.match(ctx.guards[0](edit), /ARTIFACT_DRIFT/);
+  assert.equal((await readLedger(root)).decisions.length, 0);
+});
+
+test('only a published assistant commitment suggests a conversation choice, isolated by session and revision', async t => {
+  const { createHostAdapter } = await import('../src/hosts/dsh/index.js');
+  const root = await setup(t);
+  const adapter = createHostAdapter(fakeContext(root));
+  const agent = { session: { id: 's-1', header: { cwd: root } } };
+  const user = (seq, kind) => ({ seq, type: 'user/message',
+    data: { source: { kind }, content: [{ type: 'text', text: '不应自动写入的问题' }] } });
+  const say = (seq, content) => adapter.onSessionEvent(agent.session, { seq, type: 'assistant/message',
+    data: { message: { content } } });
+  adapter.onSessionEvent(agent.session, user(1, 'user'));
+  adapter.onSessionEvent(agent.session, user(2, 'runtime-context'));
+  const ledger = await readLedger(root);
+  const text = '我决定采用按订单去重的统计口径';
+  say(3, [{ type: 'thinking', text }, { type: 'tool-call', text }, { type: 'text', text: '我会读取目录。' }]);
+  assert.deepEqual(adapter.suggestions.list(agent.session, ledger), []);
+  say(4, [{ type: 'text', text: '```\n' + text + '\n```' }]);
+  assert.deepEqual(adapter.suggestions.list(agent.session, ledger), []);
+  say(5, [{ type: 'text', text: text + '。继续工作。' }]);
+  const [hint] = adapter.suggestions.list(agent.session, ledger);
+  assert.equal(hint.anchor.eventSeq, 1);
+  assert.equal(hint.messageSeq, 5);
+  assert.equal(hint.quote, text);
+  assert.deepEqual(adapter.suggestions.list({ id: 's-2' }, ledger), []);
+  assert.deepEqual(await readLedger(root), ledger);
+  await planDecision(root, proposal());
+  assert.deepEqual(adapter.suggestions.list(agent.session, await readLedger(root)), []);
+});
+test('separate public choices retain the right prompt, skip duplicates and stay bounded', async t => {
+  const { createHostAdapter } = await import('../src/hosts/dsh/index.js');
+  const root = await setup(t), ledger = await readLedger(root);
+  const { onSessionEvent, suggestions } = createHostAdapter(fakeContext(root));
+  const session = { id: 's-1', header: { cwd: root } };
+  function ask(seq) {
+    onSessionEvent(session, { seq, type: 'user/message',
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: '问题' + seq }] } });
+  }
+  function say(seq, text) {
+    onSessionEvent(session, { seq, type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text }] } } });
+  }
+  const first = '我决定采用按订单去重的统计口径', second = '我默认关闭公开访问';
+  ask(1);
+  say(2, first + '，' + second + '。' + first + '。');
+  const before = suggestions.list(session, ledger);
+  assert.deepEqual(before.map(s => [s.messageSeq, s.anchor.eventSeq, s.quote]), [[2, 1, first], [2, 1, second]]);
+  assert.notEqual(before[0].id, before[1].id);
+  ask(3);
+  say(4, first + '。我改用第一人称。');
+  const next = suggestions.list(session, ledger);
+  assert.equal(next.length, 3);
+  assert.equal(next[0].anchor.eventSeq, 3);
+  assert.deepEqual(next.slice(1), before);
+  assert.deepEqual(suggestions.list({ ...session }, ledger), []);
+  for (let i = 5; i <= 30; ++i) say(i, '我默认开启选项' + i);
+  const bounded = suggestions.list(session, ledger);
+  assert.equal(bounded.length, 12);
+  assert.equal(bounded[0].messageSeq, 30);
+  assert.ok(bounded.every(item => item.messageSeq > 18));
+  assert.deepEqual(await readLedger(root), ledger);
+});
+
+test('visible trade-offs are separate from quoted examples and routine operations', async () => {
+  const { messageChoices, observeEdit } = await import('../src/hosts/dsh/observation.js');
+  const cases = [
+    ['我按用户汇总订单。', 'metric'],
+    ['我改用第一人称。', 'direction'],
+    ['We decided to drop support for version 1.', 'scope'],
+    ['I will use a rolling average and group by region.', 'metric'],
+    ['我们将采用付费工具。', 'cost'],
+    ['我默认启用公开访问。', 'privacy'],
+    ['We decided to run the tests.', null],
+    ['我决定采用脚本读取文件。', null],
+    ['> 示例。我默认启用公开访问。', null],
+    ['我已经完成排版和拼写检查。', null],
+    ['请你按用户汇总订单。', null],
+  ];
+  for (const [text, expected] of cases) {
+    const choices = messageChoices({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } });
+    if (expected === null) assert.deepEqual(choices, [], text);
+    else assert.ok(choices.length === 1 && choices[0].signals.some(item => item.id === expected), text);
+  }
+  const edit = next => observeEdit('.', { name: 'edit', arguments: {
+    old_string: '默认启用同步\n标题一', new_string: next,
+  } }, ['a.txt']);
+  assert.deepEqual(edit('默认启用同步\n标题二'), []);
+  assert.ok(edit('标题二').some(item => item.id === 'default'));
+  const input = '*** Begin Patch\n*** Update File: a.txt\n@@\n-默认启用同步\n*** Update File: b.txt\n@@\n+默认启用同步\n*** End Patch';
+  const moved = observeEdit('.', { name: 'apply_patch', arguments: { input } }, ['a.txt', 'b.txt']);
+  assert.deepEqual(moved.map(item => item.id), ['default']);
+});

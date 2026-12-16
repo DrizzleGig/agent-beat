@@ -165,7 +165,7 @@ try {
   checks.customSavedViaUi = customClicked === true && customLedger?.decisions[0]?.draft?.origin === 'author' &&
     customLedger.decisions[0].draft.customText === '采用第三条路' &&
     customLedger.decisions[0].draft.changes[0]?.to === 3 &&
-    customLedger.decisions[0].draft.changesOrigin === 'model-relayed';
+    customLedger.decisions[0].draft.changesOrigin === 'author';
   let confirmReady = false;
   for (let attempt = 0; attempt < 100; attempt += 1) {
     confirmReady = await evaluate(`document.getElementById('detail')?.innerText.includes('确认当前草稿')`);
@@ -251,6 +251,26 @@ try {
     autoLedger.requests.find(item => item.decisionId === autoDecision.id && item.status === 'consumed')?.origin === 'policy';
   const afterCreateRevision = autoLedger?.revision;
   if (afterCreateRevision !== undefined) await waitStamp(afterCreateRevision);
+
+  // An existing grant survives a mode change. Pending choices stay pending.
+  async function changeMode(mode) {
+    await evaluate(`document.getElementById('mode-select').value = '${mode}';
+      window.prompt = () => 'mode ${mode}'; true`);
+    if (!(await clickButton('切换参与方式'))) throw new Error('mode selector unavailable');
+    const changed = await waitLedger(l => l.participation.modeByScope.default === mode);
+    if (!changed || !(await waitStamp(changed.revision))) throw new Error('mode not refreshed');
+    return changed;
+  }
+  const paused = await changeMode('every');
+  checks.grantPausedViaUi = Boolean(paused.delegations.length) && await evaluate(
+    `document.getElementById('auto').innerText.includes('已暂停使用授权')`);
+  const waitingChoice = await planDecision(root, { ...autoPlan, title: '等待人工确认',
+    options: [{ ...autoPlan.options[0], changes: [{ ...autoPlan.options[0].changes[0], from: 2, to: 3 }] },
+      autoPlan.options[1]] });
+  await waitStamp(waitingChoice.revision);
+  const resumed = await changeMode('auto');
+  checks.pendingPreserved = waitingChoice.automation.reason === 'MODE_EVERY' &&
+    resumed.decisions.at(-1).status === 'proposed' && resumed.delegations[0].id === paused.delegations[0].id;
 
   // 5. Revoke the grant via the page.
   await evaluate(`window.prompt = () => 'revoke auto'; true`);

@@ -28,7 +28,7 @@ test('v2 preview keeps the original card hash and archives exact bytes without i
   await writeFile(ledgerPath(root), raw);
   const preview = await migrateLedger(root);
   assert.equal(preview.from, 2);
-  assert.equal(preview.to, 3);
+  assert.equal(preview.to, 4);
   assert.equal(await readFile(ledgerPath(root), 'utf8'), raw);
   await assert.rejects(previewRevert(root, { id }), { code: 'MIGRATION_REQUIRED' });
   const out = await migrateLedger(root, { apply: true, expectedHash: preview.hash, expectedRevision: preview.revision });
@@ -64,7 +64,7 @@ test('CLI upgrades only the reviewed version, archives the original, keeps impor
   assert.equal(preview.status, 0);
   assert.equal(preview.applied, false);
   assert.equal(preview.from, 1);
-  assert.equal(preview.to, 3);
+  assert.equal(preview.to, 4);
   assert.equal(cli(root, 'status').migrationRequired, true);
   assert.equal(cli(root, 'migrate', '--apply').status, 5);
   assert.equal(cli(root, 'migrate', '--apply', '--expected-hash', preview.hash,
@@ -124,4 +124,29 @@ test('a previous archive must match byte for byte and cannot be clobbered', asyn
   assert.deepEqual((await readdir(ledgerDir(root))).sort(), ['ledger.json', 'ledger.v1.original.json']);
   await writeFile(archive, original);
   assert.equal((await apply()).revision, 4);
+});
+
+test('v3 migration retains real snapshot bytes, receipts and previously selected participation', async t => {
+  const { pair } = await import('../scripts/fixture.js');
+  const { root, id } = await pair(t);
+  const old = await readLedger(root);
+  old.schemaVersion = 3;
+  old.participation = { modeByScope: { default: 'every' } };
+  delete old.decisions[0].routing;
+  old.requests[0].contentHash = cardHash(old.project.id, old.requests[0].context, old.decisions[0]);
+  old.integrity.ledgerHash = computeLedgerHash(old);
+  const bytes = JSON.stringify(old, null, 2);
+  await writeFile(ledgerPath(root), bytes);
+  await assert.rejects(previewRevert(root, { id }), { code: 'MIGRATION_REQUIRED' });
+  const preview = await migrateLedger(root);
+  assert.equal(preview.needed, true);
+  assert.deepEqual(preview.conflicts, []);
+  const applied = await migrateLedger(root, { apply: true, expectedHash: preview.hash, expectedRevision: preview.revision });
+  assert.equal(await readFile(applied.archive, 'utf8'), bytes);
+  const ledger = await readLedger(root);
+  assert.equal(ledger.schemaVersion, 4);
+  assert.equal(ledger.participation.modeByScope.default, 'every');
+  assert.deepEqual(ledger.requests, old.requests);
+  assert.deepEqual(ledger.artifacts, old.artifacts);
+  assert.equal((await previewRevert(root, { id, fork: true })).files.length, 2);
 });

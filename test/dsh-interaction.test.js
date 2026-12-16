@@ -1,0 +1,197 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import React from 'react';
+import Renderer, { act } from 'react-test-renderer';
+import { setTimeout as delay } from 'node:timers/promises';
+import { registerWorkbench } from '../src/hosts/dsh/workbench.js';
+import { mutateLedger, readLedger } from '../src/core/ledger.js';
+import { planDecision } from '../src/core/decisions.js';
+import { setup } from '../scripts/fixture.js';
+
+const proposal = {
+  title: '汇总', question: '如何汇总订单？', kind: 'content',
+  evidence: [{ id: 'doc', kind: 'file', path: 'contract.md' }], paths: ['接口.txt'],
+  options: [
+    { id: 'a', label: '处理', action: '按订单去重', recommended: true, recommendationReason: '避免重复',
+      costs: ['重新统计'], risks: ['可能遗漏'], outcomes: ['总额下降'], informationGain: ['独立订单数'],
+      obligations: [{ text: '复核', due: '明天' }],
+      changes: [{ entity: 'sale', key: 'unique', from: false, to: true, evidenceId: 'doc' }] },
+    { id: 'b', label: '处理', action: '不变', statusQuo: true, noChangeReason: '保留明细' },
+  ],
+};
+const owner = { principal: { kind: 'owner' } };
+function host(agents, suggestions) {
+  let handle;
+  const ctx = { agents, connection: { rpc: { handle(_, fn) { handle = fn; } } },
+    inject(keys, fn) { assert.deepEqual(keys, ['connection', 'webServer']); fn(ctx); } };
+  registerWorkbench(ctx, { projectForAgent: agent => agent, suggestions });
+  return (method, input, signal) => handle(method, input, signal, owner);
+}
+const stamp = v => ({ sessionId: v.sessionId, scopeId: v.scopeId,
+  snapshotKey: v.snapshotKey, expectedRevision: v.revision, decisionId: v.decisions[0]?.id });
+const session = (id, root) => ({ session: { id }, root });
+
+test('a confirm cannot cross project, session, scope or version even with identical ids and revisions', async t => {
+  const a = await setup(t), b = await setup(t);
+  for (const root of [a, b]) await planDecision(root, proposal);
+  const agents = new Map([['A', session('A', a)], ['B', session('B', b)], ['C', session('C', a)]]);
+  const call = host(agents);
+  const original = await readLedger(a);
+  const old = await call('snapshot', { sessionId: 'A' });
+  const data = { ...stamp(old.value), optionId: 'b' };
+  for (const patch of [{ sessionId: 'B' }, { sessionId: 'C' }, { sessionId: 'missing' },
+    { snapshotKey: '' }, { scopeId: 'ghost' }, { optionId: 'fake' }, { expectedRevision: 99 }]) {
+    assert.equal((await call('confirm-option', { ...data, ...patch })).ok, false);
+  }
+  assert.equal((await call('snapshot', { sessionId: 'A', scopeId: 'ghost' })).ok, false);
+  assert.deepEqual(await readLedger(a), original);
+  agents.set('A', session('A', b));
+  for (const method of ['confirm-option', 'set-participation', 'cancel', 'save-custom']) {
+    assert.equal((await call(method, { ...data, mode: 'every' })).ok, false);
+  }
+  assert.equal((await readLedger(b)).revision, original.revision);
+  agents.set('A', session('A', a));
+  await writeFile(join(a, 'contract.md'), '外部编辑');
+  assert.equal((await call('confirm-option', data)).ok, false);
+  assert.deepEqual(await readLedger(a), original);
+});
+
+test('scoped snapshots hide other decisions and protect a pending custom answer', async t => {
+  const root = await setup(t);
+  await mutateLedger(root, l => l.scopes.push({ id: 'other', status: 'active' }));
+  await planDecision(root, proposal);
+  const call = host(new Map([['A', session('A', root)]]));
+  const get = async () => (await call('snapshot', { sessionId: 'A', scopeId: 'other' })).value;
+  const initial = await get();
+  assert.equal(initial.counts.decisions, 0);
+  assert.equal((await call('capture', { ...stamp(initial), question: '向谁介绍？', baseline: '读者',
+    alternative: '编辑', paths: [], quote: '先确认受众' })).ok, true);
+  const fresh = await get();
+  assert.equal(fresh.counts.openDecisions, 1);
+  const change = { ...fresh.decisions[0].options[0].changes[0], to: '作者' };
+  const custom = await call('save-custom', { ...stamp(fresh), customText: '给作者', changes: [change] });
+  assert.equal(custom.value.status, 'answered');
+  const draft = await get();
+  assert.equal(draft.decisions[0].draft.changesOrigin, 'author');
+  assert.equal((await call('confirm-option', { ...stamp(draft), optionId: 'keep' })).ok, false);
+  assert.equal((await call('confirm-draft', stamp(draft))).value.status, 'committed');
+  const committed = await get();
+  assert.equal(committed.decisions[0].chosen.customText, '给作者');
+  assert.equal(committed.counts.activeFacts, 1);
+  assert.equal((await call('snapshot', { sessionId: 'A' })).value.counts.activeFacts, 0);
+  const view = (await call('preview', stamp(committed))).value;
+  assert.ok(view.nativeUnavailable);
+  const branch = { ...stamp(committed), target: 'local', confirmation: 'revert ' + view.decisionId, planHash: view.planHash };
+  assert.equal((await call('branch', { ...branch, target: 'native' })).ok, false);
+  assert.equal((await call('branch', { ...branch, planHash: 'bad' })).ok, false);
+  const fork = await call('branch', branch);
+  assert.ok(fork.ok, JSON.stringify(fork));
+  const next = await get();
+  assert.equal(next.decisions[1].forkedFrom, view.decisionId);
+  assert.equal(next.decisions[1].originalChoice.customText, '给作者');
+  assert.equal(next.decisions[1].handoff.waiting, true);
+  assert.equal(next.decisions[0].handoff.to, 'history');
+});
+
+async function loadClient(call) {
+  let Workbench;
+  const source = await readFile(new URL('../src/hosts/dsh/client.js', import.meta.url), 'utf8');
+  const window = { __ModuleLoader__: { load({ factory }) {
+    const bundle = factory(key => { assert.equal(key, 'react'); return React; });
+    bundle.apply({ get: () => ({ rpc: { call: (_, ...args) => call(...args) } }),
+      effect: fn => fn(), sidebarRightTabs: { register() {} },
+      slots: { inject: (_, fn) => fn(), register(_, component) { Workbench = component; } } });
+  } } };
+  Function('window', source)(window);
+  return id => React.createElement(Workbench, { sessionId: id });
+}
+
+test('rendered client discards confirmations on navigation, shows the real choice and submits once', async t => {
+  const a = await setup(t), b = await setup(t);
+  for (const root of [a, b]) await planDecision(root, proposal);
+  const rpc = host(new Map([['A', session('A', a)], ['B', session('B', b)]]));
+  let writes = 0;
+  const client = await loadClient((method, ...args) => {
+    if (method === 'confirm-option') writes++;
+    return rpc(method, ...args);
+  });
+  let ui;
+  await act(async () => { ui = Renderer.create(client('A')); });
+  t.after(() => ui.unmount());
+  const buttons = () => ui.root.findAllByType('button');
+  const find = label => buttons().find(b => b.children[0] === label);
+  const wait = async predicate => {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return;
+      await act(async () => { await delay(30); });
+    }
+    assert.fail('UI did not settle: ' + JSON.stringify(ui.toJSON()).slice(-600));
+  };
+  const choose = '选择 a · 处理';
+  await wait(() => find(choose));
+  const content = JSON.stringify(ui.toJSON());
+  for (const s of ['复核', '明天', '总额下降', '预计影响', '可能遗漏', '重新统计', '独立订单数']) assert.ok(content.includes(s), s);
+  act(() => find(choose).props.onClick());
+  const stale = find('选择并确认').props.onClick;
+  await act(async () => ui.update(client('B')));
+  await wait(() => find(choose));
+  assert.equal(find('选择并确认'), undefined);
+  act(() => stale());
+  assert.equal(writes, 0);
+  act(() => find(choose).props.onClick());
+  act(() => ui.root.findByProps({ 'aria-label': '搜索问题、选项或编号' }).props.onChange({ target: { value: 'sale.unique' } }));
+  assert.equal(find('选择并确认'), undefined);
+  act(() => find(choose).props.onClick());
+  const confirm = find('选择并确认').props.onClick;
+  act(() => { confirm(); confirm(); });
+  await wait(() => find('查看改选影响'));
+  assert.equal(writes, 1);
+  assert.equal((await readLedger(a)).decisions[0].status, 'proposed');
+  assert.equal((await readLedger(b)).decisions[0].chosen.optionId, 'a');
+  assert.equal(ui.root.findAllByProps({ className: 'ab-option ab-option-chosen' }).length, 1);
+});
+
+test('reviewing one suggestion preserves the others without mixing scopes or consuming stale ids', async t => {
+  const { createSuggestions } = await import('../src/hosts/dsh/observation.js');
+  const root = await setup(t);
+  await mutateLedger(root, l => l.scopes.push({ id: 'other', status: 'active' }));
+  const ledger = await readLedger(root);
+  const agent = session('A', root);
+  const hints = createSuggestions();
+  const rpc = host(new Map([['A', agent]]), hints);
+  const get = async (scopeId = 'default') => (await rpc('snapshot', { sessionId: 'A', scopeId })).value;
+  const initial = await get();
+  const add = (quote, messageSeq) => hints.add(agent.session, ledger, [
+    { scopeId: 'default', paths: [], signals: [{ label: '指标' }], messageSeq, quote },
+  ]);
+  add('按订单', 2);
+  add('按用户', 3);
+  add('按天', 4);
+  const v = await get();
+  assert.equal(v.suggestions.length, 3);
+  assert.equal((await get('other')).suggestions.length, 0);
+  assert.notEqual(initial.noticeKey, v.noticeKey);
+  const [ignore, use, other] = v.suggestions;
+  const dismiss = suggestionId => rpc('dismiss-suggestion', { ...stamp(v), suggestionId });
+  assert.equal((await dismiss(ignore.id)).ok, true);
+  assert.equal((await dismiss(ignore.id)).ok, false);
+  assert.deepEqual(await readLedger(root), ledger);
+  const submit = hint => rpc('capture', { ...stamp(v), suggestionId: hint.id, quote: hint.quote, paths: [],
+    question: '如何去重？', baseline: '保留明细', alternative: '按用户' });
+  assert.equal((await submit(ignore)).ok, false);
+  assert.equal((await submit(use)).ok, true);
+  const pending = await get();
+  assert.deepEqual(pending.suggestions, [other]);
+  assert.equal(pending.decisions[0].evidence[0].quote, use.quote);
+  assert.equal((await dismiss(other.id)).ok, false);
+  assert.equal((await rpc('confirm-option', { ...stamp(pending), optionId: 'change' })).ok, true);
+  const after = await get();
+  assert.deepEqual(after.suggestions, [other]);
+  assert.equal(after.counts.openDecisions, 0);
+  assert.equal((await rpc('capture', { ...stamp(after), suggestionId: other.id, quote: other.quote,
+    question: '另一个问题', baseline: '全部', alternative: '去重', paths: [] })).ok, true);
+  assert.deepEqual((await get()).suggestions, []);
+  assert.deepEqual((await readLedger(root)).decisions.map(d => d.evidence[0].quote), [use.quote, other.quote]);
+});

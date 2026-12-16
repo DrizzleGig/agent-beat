@@ -341,7 +341,7 @@ try {
     try { mcpStatus = JSON.parse(toolResultText(mcpToolResults[0])); } catch {}
   }
   checks.mcpStatusOk = mcpStatus?.ok === true && mcpStatus?.revision === 0 &&
-    mcpStatus?.schemaVersion === 3;
+    mcpStatus?.schemaVersion === 4;
   checks.mcpFinalText = mcpStdout.includes('CLAUDE_MCP_DONE');
 
   mode = 'skill';

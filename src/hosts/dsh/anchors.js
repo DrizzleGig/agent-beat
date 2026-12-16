@@ -2,6 +2,7 @@
 // associates one agent-beat decision with the DSH session, tool call and event
 // sequence that recorded its file write. Anchors live beside the ledger under
 // .agent-beat/host/dsh/anchors.json; core stays host-agnostic.
+import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { acquireLock } from '../../core/lock.js';
@@ -66,16 +67,21 @@ function validateAnchor(value, projectId) {
 
 function validateCreationAnchor(value, projectId) {
   if (!isPlainObject(value)) corrupt('creationAnchor 必须是对象');
-  if (Object.keys(value).some(key => !CREATION_ANCHOR_KEYS.includes(key)) ||
+  if (Object.keys(value).some(key => !CREATION_ANCHOR_KEYS.includes(key) && key !== 'promptHash') ||
       CREATION_ANCHOR_KEYS.some(key => !Object.hasOwn(value, key))) {
     corrupt('creationAnchor 字段集合非法');
   }
   text(value.decisionId, 'decisionId', 80);
   text(value.sessionId, 'sessionId', 300);
   if (!Number.isSafeInteger(value.eventSeq) || value.eventSeq < 0) corrupt('eventSeq 非法');
-  if (value.eventType !== TOOL_CALL_EVENT) corrupt('eventType 非法');
-  text(value.tool, 'tool', 100);
-  text(value.callId, 'callId', 300);
+  if (value.eventType === 'user/message') {
+    if (value.tool !== null || value.callId !== null || typeof value.promptHash !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(value.promptHash)) corrupt('用户消息锚点非法');
+  } else {
+    if (value.eventType !== TOOL_CALL_EVENT || Object.hasOwn(value, 'promptHash')) corrupt('eventType 非法');
+    text(value.tool, 'tool', 100);
+    text(value.callId, 'callId', 300);
+  }
   if (!validTime(value.recordedAt)) corrupt('recordedAt 非法');
   if (projectId !== undefined) text(projectId, 'projectId', 200);
   return { ...value };
@@ -187,13 +193,14 @@ function validInputAnchor(input, ledger) {
 
 function validInputCreationAnchor(input, ledger) {
   if (!isPlainObject(input)) fail('INVALID_INPUT', 'DSH 创建锚点必须是对象');
-  const allowed = new Set(CREATION_ANCHOR_KEYS);
+  const allowed = new Set([...CREATION_ANCHOR_KEYS, 'promptHash']);
   if (Object.keys(input).some(key => !allowed.has(key))) fail('INVALID_INPUT', 'DSH 创建锚点字段非法');
   const anchor = {
     decisionId: input.decisionId,
     sessionId: input.sessionId,
     eventSeq: input.eventSeq,
-    eventType: TOOL_CALL_EVENT,
+    eventType: input.promptHash === undefined ? TOOL_CALL_EVENT : 'user/message',
+    ...(input.promptHash === undefined ? {} : { promptHash: input.promptHash }),
     tool: input.tool,
     callId: input.callId,
     recordedAt: input.recordedAt ?? nowIso(),
@@ -236,7 +243,7 @@ export async function recordDshAnchor(root, input) {
     if (matching.length === 1) {
       const current = matching[0];
       if (current.sessionId === anchor.sessionId && current.eventSeq === anchor.eventSeq &&
-          current.callId === anchor.callId && current.tool === anchor.tool) {
+          current.callId === anchor.callId && current.tool === anchor.tool && current.promptHash === anchor.promptHash) {
         return current;
       }
       fail('DSH_ANCHOR_CONFLICT', '同一产物已有不同的 DSH 会话锚点，拒绝覆盖');
@@ -261,11 +268,12 @@ export async function recordDshAnchor(root, input) {
  * origin anchor; a different call cannot rebind it, so an existing beat_plan
  * creation anchor wins over a later beat_next ask.
  */
-export async function recordDshCreationAnchor(root, input) {
+export async function recordDshCreationAnchor(root, input, { expectedProjectId } = {}) {
   const absolute = resolve(root);
   const lock = await acquireLock(absolute);
   try {
     const ledger = await readLedger(absolute);
+    if (expectedProjectId && ledger.project.id !== expectedProjectId) fail('PROJECT_CHANGED', '项目已变化');
     const anchor = validInputCreationAnchor(input, ledger);
     const data = await loadFile(absolute, ledger);
     const matching = data.creationAnchors.filter(item => item.decisionId === anchor.decisionId);
@@ -273,7 +281,7 @@ export async function recordDshCreationAnchor(root, input) {
     if (matching.length === 1) {
       const current = matching[0];
       if (current.sessionId === anchor.sessionId && current.eventSeq === anchor.eventSeq &&
-          current.callId === anchor.callId && current.tool === anchor.tool) {
+          current.callId === anchor.callId && current.tool === anchor.tool && current.promptHash === anchor.promptHash) {
         return current;
       }
       fail('DSH_ANCHOR_CONFLICT', '同一决定已有不同的 DSH 创建锚点，拒绝覆盖');
@@ -379,6 +387,12 @@ export async function releaseDshArtifactLease(root, { operationId, ownerId } = {
   }
 }
 
+// A preview belongs to one precise session boundary as well as a file plan.
+export function branchStamp(planHash, anchor) {
+  return createHash('sha256').update(JSON.stringify([planHash, anchor.sessionId, anchor.eventSeq,
+    anchor.tool, anchor.callId, anchor.artifactId ?? null, ...(anchor.promptHash ? [anchor.promptHash] : [])])).digest('hex');
+}
+
 function anchorForPreview(data, decisionId, artifact) {
   const candidates = data.anchors.filter(anchor => anchor.decisionId === decisionId);
   if (!candidates.length) {
@@ -392,6 +406,11 @@ function anchorForPreview(data, decisionId, artifact) {
   }
   if (matching.length !== 1) {
     fail('DSH_ANCHOR_CONFLICT', '当前产物匹配到多个 DSH 会话锚点');
+  }
+  const origin = creationAnchorForPreview(data, decisionId);
+  // A proposal precedes its answer. Prefer this boundary over a later write in the same conversation.
+  if (origin && origin.sessionId === matching[0].sessionId && origin.eventSeq < matching[0].eventSeq) {
+    return { ...origin, artifactId: null };
   }
   return matching[0];
 }
@@ -443,7 +462,7 @@ export async function previewDshBranch(root, { id } = {}) {
       forkedFrom: decision.forkedFrom ?? null,
     },
     anchor: { ...anchor },
-    anchorSource: anchor.artifactId === null ? 'creation' : 'write',
+    anchorSource: anchor.promptHash ? 'prompt' : anchor.artifactId === null ? 'creation' : 'write',
     creationAnchor: creationAnchorForPreview(anchors, id),
     boundary: {
       eventType: anchor.eventType,
@@ -452,8 +471,9 @@ export async function previewDshBranch(root, { id } = {}) {
       copiedParentEventCount: anchor.eventSeq + 1,
     },
     branch,
+    confirmation: branchStamp(plan.planHash, anchor),
     applyInHost: {
-      command: `/agent-beat branch ${id} confirm`,
+      command: `/agent-beat branch ${id} confirm ${branchStamp(plan.planHash, anchor)}`,
       requires: 'DSH Web/Desktop profile with sessionController and sessionQuery',
       note: 'Run inside the anchored source session. The command validates the live session/event, then commits the file revert and forks; this CLI output remains read-only.',
     },

@@ -1,6 +1,8 @@
 # agent-beat 市场简介候选 v2（决策点设计版）
 
-> 2026-12-16 由 Gemini 依据新版 [marketplace-brief.md](marketplace-brief.md) 生成。上一版候选已撤回，见 [marketplace-description-options.md](marketplace-description-options.md)。以下为 Gemini 原文，供用户挑选。
+> 历史候选，保留供查阅。部分说法超出已验证能力，不能直接用于市场发布。当前版本简介见[市场底稿](marketplace-brief.md)，发布前需核对实际分发包。
+
+> 2026-12-16 由 Gemini 依据新版 [marketplace-brief.md](marketplace-brief.md) 生成。上一版候选已撤回，见 [marketplace-description-options.md](marketplace-description-options.md)。以下为 Gemini 原文，供历史对照。
 
 ### 1. 直击痛点型
 

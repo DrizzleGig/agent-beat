@@ -4,10 +4,11 @@
 // failed or uncertain result can be retried or adopted without repeating the
 // file rollback.
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { matchesAnchorEvent, publicText } from './observation.js';
 import { fail } from '../../core/errors.js';
 import { readLedger } from '../../core/ledger.js';
 import { reviewRevert } from '../../core/rollback.js';
-import { previewDshBranch, recordDshCreationAnchor } from './anchors.js';
+import { branchStamp, previewDshBranch, recordDshCreationAnchor } from './anchors.js';
 import {
   beginDshBranch, readDshBranches, transitionDshBranch,
 } from './branches.js';
@@ -82,8 +83,7 @@ export async function validateDshAnchorInHost(ctx, anchor, { root, agent } = {})
     }
     const events = await observation.data.readEvents(anchor.eventSeq, anchor.eventSeq + 1);
     const event = events[0];
-    if (!event || event.seq !== anchor.eventSeq || event.type !== 'tool/call' ||
-        event.data?.callId !== anchor.callId || event.data?.name !== anchor.tool) {
+    if (!matchesAnchorEvent(event, anchor)) {
       fail('DSH_ANCHOR_EVENT_MISMATCH', 'DSH 会话锚点事件已变化');
     }
     return {
@@ -101,6 +101,27 @@ export async function validateDshAnchorInHost(ctx, anchor, { root, agent } = {})
   }
 }
 
+// Read only published text. DSH also stores runtime context in user/message
+// and tool calls, thinking and usage metadata in assistant/message.
+export async function publicConversation(ctx, anchor, options) {
+  await validateDshAnchorInHost(ctx, anchor, options);
+  const lease = await observe(ctx, anchor.sessionId);
+  try {
+    const events = await lease.data.readEvents(Math.max(0, anchor.eventSeq - 64), anchor.eventSeq + 1);
+    const result = [];
+    for (const event of events) {
+      if (event.seq > anchor.eventSeq) continue;
+      const user = event.type === 'user/message';
+      if (!user && event.type !== 'assistant/message') continue;
+      const text = publicText(event).slice(0, 1200);
+      if (text) result.push({ seq: event.seq, role: user ? 'user' : 'assistant', text });
+    }
+    return result.slice(-6);
+  } finally {
+    disposeObservation(lease);
+  }
+}
+
 function latestUnfinishedBranch(data, decisionId) {
   for (let index = data.branches.length - 1; index >= 0; index -= 1) {
     const branch = data.branches[index];
@@ -109,9 +130,11 @@ function latestUnfinishedBranch(data, decisionId) {
   return null;
 }
 
-function revertTransactionFor(ledger, forkDecisionId) {
+function committedRevert(ledger, branch) {
   return ledger.transactions.find(tx => tx.action === 'revert' && tx.status === 'committed' &&
-    tx.forkId === forkDecisionId) ?? null;
+    tx.forkId === branch.forkDecisionId && tx.planHash === branch.planHash &&
+    tx.decisionIds.at(-1) === branch.decisionId && tx.revision === branch.baseRevision + 1 &&
+    (!branch.transactionId || tx.id === branch.transactionId)) ?? null;
 }
 
 function forkInputFromPreview(preview) {
@@ -120,6 +143,7 @@ function forkInputFromPreview(preview) {
     forkDecisionId: preview.branch.forkDecisionId,
     parentSessionId: preview.anchor.sessionId,
     parentEventSeq: preview.anchor.eventSeq,
+    ...(preview.anchor.promptHash ? { promptHash: preview.anchor.promptHash } : {}),
     tool: preview.anchor.tool,
     callId: preview.anchor.callId,
     artifactId: preview.anchor.artifactId,
@@ -130,7 +154,7 @@ function forkInputFromPreview(preview) {
 
 async function claimFork(root, branch) {
   const claim = await transitionDshBranch(root, branch.id, {
-    from: ['rolled-back', 'fork-failed'], to: 'forking', patch: { errorCode: null },
+    from: branch.status, expectedUpdatedAt: branch.updatedAt, to: 'forking', patch: { errorCode: null },
   });
   return claim;
 }
@@ -140,7 +164,8 @@ async function claimFork(root, branch) {
  * human-facing DSH command; the core revert is recorded with the dedicated
  * `dsh-command` confirmer.
  */
-export async function executeDshBranch(ctx, { root, decisionId, agent } = {}) {
+export async function executeDshBranch(ctx, { root, decisionId, agent, confirmation,
+  resume = false, retryId, confirmedBy = 'dsh-command' } = {}) {
   if (typeof decisionId !== 'string' || !decisionId.trim()) fail('INVALID_INPUT', '需要 decision id');
   const sessionId = agent?.session?.id;
   if (typeof sessionId !== 'string' || !sessionId) fail('INVALID_INPUT', '当前 DSH 会话没有可用身份');
@@ -154,82 +179,77 @@ export async function executeDshBranch(ctx, { root, decisionId, agent } = {}) {
   if (branch?.status === 'forking') {
     fail('DSH_BRANCH_AMBIGUOUS', `请检查 DSH 会话列表并用 /agent-beat branch ${decisionId} adopt <childSessionId> 绑定子会话`);
   }
+  if (branch?.status === 'prepared' && !resume && !retryId) {
+    const current = await readLedger(root);
+    if (current.revision !== branch.baseRevision && !committedRevert(current, branch)) {
+      // A crash before the commit must not pin an obsolete plan forever.
+      const next = await previewDshBranch(root, { id: decisionId });
+      if (confirmation !== next.confirmation) fail('PLAN_CHANGED', '请确认最新预览');
+      await validateDshAnchorInHost(ctx, next.anchor, { root, agent });
+      const retired = await transitionDshBranch(root, branch.id, {
+        from: 'prepared', to: 'failed', patch: { errorCode: 'PLAN_CHANGED' },
+      });
+      if (!retired.updated) fail('DSH_BRANCH_STATE_CONFLICT', '分支状态已变化');
+      branch = null;
+    }
+  }
   if (branch && branch.parentSessionId !== sessionId) {
     fail('DSH_ANCHOR_SESSION_MISMATCH', '该锚点属于另一个 DSH 会话；请在锚定的源会话中运行分支命令');
   }
 
-  let preview = null;
+  if (branch?.status === 'fork-failed' && retryId !== branch.id) {
+    fail('DSH_BRANCH_AMBIGUOUS', '先核对是否已有子会话，不能自动重试', { branchId: branch.id });
+  }
   let anchor;
   if (!branch) {
-    preview = await previewDshBranch(root, { id: decisionId });
-    anchor = preview.anchor;
-    await validateDshAnchorInHost(ctx, anchor, { root, agent });
+    if (resume || retryId) fail('DSH_BRANCH_NOT_FOUND', '没有等待恢复的分支');
+    const preview = await previewDshBranch(root, { id: decisionId });
+    if (confirmation !== preview.confirmation) fail('PLAN_CHANGED', '必须确认当前预览');
+    await validateDshAnchorInHost(ctx, preview.anchor, { root, agent });
     branch = await beginDshBranch(root, forkInputFromPreview(preview));
-  } else {
-    anchor = {
-      sessionId: branch.parentSessionId, eventSeq: branch.parentEventSeq,
-      tool: branch.tool, callId: branch.callId, artifactId: branch.artifactId,
-    };
   }
-
+  anchor = { sessionId: branch.parentSessionId, eventSeq: branch.parentEventSeq,
+    tool: branch.tool, callId: branch.callId, artifactId: branch.artifactId, promptHash: branch.promptHash };
+  if (branch.parentSessionId !== sessionId) fail('DSH_ANCHOR_SESSION_MISMATCH', '必须在源会话执行');
+  if (!resume && confirmation !== branchStamp(branch.planHash, anchor)) fail('PLAN_CHANGED', '分支确认已变化');
+  if (retryId && (retryId !== branch.id || branch.status !== 'fork-failed')) {
+    fail('DSH_BRANCH_STATE_CONFLICT', '重试编号失效');
+  }
+  await validateDshAnchorInHost(ctx, anchor, { root, agent });
   if (branch.status === 'prepared') {
-    if (!preview) preview = await previewDshBranch(root, { id: decisionId });
-    const samePlan = preview.anchor.sessionId === branch.parentSessionId &&
-      preview.anchor.eventSeq === branch.parentEventSeq &&
-      preview.anchor.callId === branch.callId && preview.anchor.tool === branch.tool &&
-      preview.branch.planHash === branch.planHash && preview.revision === branch.baseRevision;
-    if (!samePlan) {
-      await transitionDshBranch(root, branch.id, {
-        from: 'prepared', to: 'failed', patch: { errorCode: 'PLAN_CHANGED' },
-      }).catch(() => {});
-      preview = await previewDshBranch(root, { id: decisionId });
-      branch = await beginDshBranch(root, forkInputFromPreview(preview));
-      anchor = preview.anchor;
-    }
-    await validateDshAnchorInHost(ctx, anchor, { root, agent });
-
-    let ledger = await readLedger(root);
-    let tx = revertTransactionFor(ledger, branch.forkDecisionId);
+    // Reconcile the durable core commit BEFORE looking up an artifact that is
+    // necessarily retired after a successful revert.
+    let tx = committedRevert(await readLedger(root), branch);
     if (!tx) {
+      if (resume) fail('DSH_BRANCH_STATE_CONFLICT', '文件尚未回退，请重新预览并确认');
       try {
         const result = await reviewRevert(root, {
-          id: decisionId, fork: true,
-          expectedRevision: preview.revision,
-          expectedHash: preview.branch.planHash,
-        }, async () => true, undefined, 'dsh-command');
-        if (result?.applied !== true) fail('DSH_BRANCH_STATE_CONFLICT', '核心回退没有提交');
+          id: decisionId, fork: true, expectedRevision: branch.baseRevision, expectedHash: branch.planHash,
+        }, async () => true, undefined, confirmedBy);
         tx = result.transaction;
       } catch (error) {
-        ledger = await readLedger(root).catch(() => null);
-        tx = ledger ? revertTransactionFor(ledger, branch.forkDecisionId) : null;
+        const latest = await readLedger(root);
+        tx = committedRevert(latest, branch);
         if (!tx) {
-          await transitionDshBranch(root, branch.id, {
-            from: 'prepared', to: 'failed', patch: { errorCode: errorCode(error) },
-          }).catch(() => {});
+          if (latest.revision !== branch.baseRevision || error.code === 'PLAN_CHANGED') {
+            await transitionDshBranch(root, branch.id, {
+              from: 'prepared', to: 'failed', patch: { errorCode: errorCode(error) },
+            });
+          }
           throw error;
         }
       }
     }
-    if (!tx || tx.forkId !== branch.forkDecisionId) {
-      fail('DSH_BRANCH_STATE_CONFLICT', '分支日志与核心回退交易不对应');
-    }
-    const moved = await transitionDshBranch(root, branch.id, {
+    if (!tx) fail('DSH_BRANCH_STATE_CONFLICT', '没有匹配的回退交易');
+    branch = (await transitionDshBranch(root, branch.id, {
       from: 'prepared', to: 'rolled-back', patch: { transactionId: tx.id },
-    });
-    branch = moved.branch;
-    if (branch.status === 'failed') fail('DSH_BRANCH_STATE_CONFLICT', '分支操作已失败');
-    if (branch.status === 'forked') fail('DSH_BRANCH_EXISTS', '该决定已经有完成的 DSH 分支');
-    if (branch.status === 'forking') {
-      fail('DSH_BRANCH_AMBIGUOUS', `请检查 DSH 会话列表并用 /agent-beat branch ${decisionId} adopt <childSessionId> 绑定子会话`);
-    }
-  } else {
-    if (branch.status === 'failed') fail('DSH_BRANCH_STATE_CONFLICT', '分支操作已失败');
-    if (branch.status === 'forked') fail('DSH_BRANCH_EXISTS', '该决定已经有完成的 DSH 分支');
-    await validateDshAnchorInHost(ctx, anchor, { root, agent });
+    })).branch;
   }
-
-  let ledger = await readLedger(root);
-  const transaction = revertTransactionFor(ledger, branch.forkDecisionId);
+  if (branch.status !== 'rolled-back' && !(branch.status === 'fork-failed' && retryId === branch.id)) {
+    fail('DSH_BRANCH_AMBIGUOUS', '请检查是否已有子会话');
+  }
+  const ledger = await readLedger(root);
+  const transaction = committedRevert(ledger, branch);
   if (!transaction) fail('DSH_BRANCH_STATE_CONFLICT', '文件回退尚未完成，不能创建分支会话');
   // The fork decision was created by this anchored source event; remember its
   // host origin even though no beat_plan/beat_next tool call produced it.
@@ -237,16 +257,12 @@ export async function executeDshBranch(ctx, { root, decisionId, agent } = {}) {
     decisionId: branch.forkDecisionId,
     sessionId: branch.parentSessionId,
     eventSeq: branch.parentEventSeq,
+    ...(branch.promptHash ? { promptHash: branch.promptHash } : {}),
     tool: branch.tool,
     callId: branch.callId,
   });
 
-  let claimed;
-  try {
-    claimed = await claimFork(root, branch);
-  } catch (error) {
-    throw error;
-  }
+  const claimed = await claimFork(root, branch);
   branch = claimed.branch;
   if (!claimed.updated) {
     if (branch.status === 'forked') fail('DSH_BRANCH_EXISTS', '该决定已经有完成的 DSH 分支');
@@ -271,8 +287,7 @@ export async function executeDshBranch(ctx, { root, decisionId, agent } = {}) {
     await transitionDshBranch(root, branch.id, {
       from: 'forking', to: 'fork-failed', patch: { errorCode: code },
     }).catch(() => {});
-    fail('DSH_BRANCH_FORK_FAILED',
-      `文件已回退，但 DSH 会话分叉失败（${code}）。在源会话重新运行 /agent-beat branch ${decisionId} confirm 可仅重试分叉，或用 adopt 绑定已创建的子会话。`);
+    fail('DSH_BRANCH_FORK_FAILED', '文件已回退，分叉结果待核对', { branchId: branch.id });
   }
 
   let childInheritedEventCount = null;
@@ -307,7 +322,7 @@ export async function executeDshBranch(ctx, { root, decisionId, agent } = {}) {
 /**
  * Attach an already-created child session after an uncertain/failed fork.
  * The child must be seeded, carry the expected inherited prefix length and cwd,
- * and still contain the matching tool/call event at the anchor sequence.
+ * and still contain the matching public prompt or tool event at the anchor sequence.
  */
 export async function adoptDshBranch(ctx, { root, decisionId, childSessionId, agent } = {}) {
   if (typeof childSessionId !== 'string' || !childSessionId.trim()) {
@@ -329,35 +344,7 @@ export async function adoptDshBranch(ctx, { root, decisionId, childSessionId, ag
     fail('DSH_BRANCH_STATE_CONFLICT', '当前分支状态不能认领子会话');
   }
 
-  const parentObservation = await observe(ctx, branch.parentSessionId);
-  let parentCwd;
-  try {
-    parentCwd = parentObservation.header.cwd;
-  } finally {
-    disposeObservation(parentObservation);
-  }
-  const childObservation = await observe(ctx, childSessionId);
-  let inheritedEventCount;
-  try {
-    const header = childObservation.header;
-    if (header.id !== childSessionId || header.isSeeded !== true ||
-        header.cwd !== parentCwd) {
-      fail('DSH_ANCHOR_SESSION_MISMATCH', '子会话不是该源会话/目录的 fork');
-    }
-    inheritedEventCount = childObservation.inheritedEventCount;
-    if (!Number.isSafeInteger(inheritedEventCount) || inheritedEventCount !== branch.parentEventSeq + 1) {
-      fail('DSH_ANCHOR_EVENT_MISMATCH', '子会话的继承前缀长度与锚点边界不一致');
-    }
-    const events = await childObservation.data.readEvents(branch.parentEventSeq, branch.parentEventSeq + 1);
-    const event = events[0];
-    if (!event || event.seq !== branch.parentEventSeq || event.type !== 'tool/call' ||
-        event.data?.callId !== branch.callId || event.data?.name !== branch.tool) {
-      fail('DSH_ANCHOR_EVENT_MISMATCH', '子会话继承前缀不包含匹配的 tool/call 事件');
-    }
-  } finally {
-    disposeObservation(childObservation);
-  }
-
+  const inheritedEventCount = await validateDshChild(ctx, branch, childSessionId, root);
   const registry = service(ctx, 'workspaceRegistry');
   if (registry && typeof registry.list === 'function') {
     const workspaces = registry.list();
@@ -379,4 +366,40 @@ export async function adoptDshBranch(ctx, { root, decisionId, childSessionId, ag
     fail('DSH_BRANCH_STATE_CONFLICT', '无法认领该子会话');
   }
   return { ok: true, branch: moved.branch, decisionId, childSessionId, already: false };
+}
+
+export async function validateDshChild(ctx, branch, childSessionId, root) {
+  if (!childSessionId || childSessionId === branch.parentSessionId) fail('DSH_ANCHOR_SESSION_MISMATCH', '子会话不可用');
+  const parentObservation = await observe(ctx, branch.parentSessionId);
+  let parentCwd;
+  try {
+    parentCwd = parentObservation.header.cwd;
+    if (parentObservation.header.id !== branch.parentSessionId || !insideProject(root, parentCwd)) {
+      fail('DSH_ANCHOR_SESSION_MISMATCH', '源会话项目已变化');
+    }
+  } finally {
+    disposeObservation(parentObservation);
+  }
+  const childObservation = await observe(ctx, childSessionId);
+  let inheritedEventCount;
+  try {
+    const header = childObservation.header;
+    if (header.id !== childSessionId || header.isSeeded !== true ||
+        header.cwd !== parentCwd) {
+      fail('DSH_ANCHOR_SESSION_MISMATCH', '子会话不是该源会话/目录的 fork');
+    }
+    inheritedEventCount = childObservation.inheritedEventCount;
+    if (!Number.isSafeInteger(inheritedEventCount) || inheritedEventCount !== branch.parentEventSeq + 1) {
+      fail('DSH_ANCHOR_EVENT_MISMATCH', '子会话的继承前缀长度与锚点边界不一致');
+    }
+    const events = await childObservation.data.readEvents(branch.parentEventSeq, branch.parentEventSeq + 1);
+    const event = events[0];
+    if (!matchesAnchorEvent(event, { ...branch, eventSeq: branch.parentEventSeq })) {
+      fail('DSH_ANCHOR_EVENT_MISMATCH', '子会话未继承已验证的对话边界');
+    }
+  } finally {
+    disposeObservation(childObservation);
+  }
+
+  return inheritedEventCount;
 }

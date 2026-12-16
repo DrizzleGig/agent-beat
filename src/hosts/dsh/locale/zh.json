@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Beat",
-    "description": "用项目的 agent-beat 决策账本保护 DSH 的 write/edit/apply_patch 工具调用。未确认或未经授权的受保护写入会在执行前被拒绝；已提交的单目标决定由宿主自动保存写前快照，执行后登记并核验实际文件。apply_patch 校验全部目标，包括移动的两端。插件从会话工作目录向上寻找 .agent-beat 账本，不能代替人工确认；人工确认仍在独立的 agent-beat 终端完成。只覆盖配置的 write/edit/apply_patch 工具，pwsh 和其他工具不在保证范围内。"
+    "description": "查看影响结果的决策点，在授权内自动选择或逐项确认。结果不满意时，从决策树预览改选影响，选择其他方案或自定义答案。 DSH 默认检查本地 write、edit 和 apply_patch，默认范围不含 pwsh 与外部进程。原生分叉需要可验证的会话锚点。"
   }
 }

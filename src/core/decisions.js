@@ -3,7 +3,7 @@ import { fail } from './errors.js';
 import { captureEvidence } from './evidence.js';
 import { checkPrepared, verifyOutputs } from './artifacts.js';
 import { activeGrant, matchGrant } from './delegations.js';
-import { participationView } from './decision-points.js';
+import { getParticipationMode, participationView, classifyDecisionPoint } from './decision-points.js';
 import { pathKey, projectPathsForDecision, relativePath } from './paths.js';
 import { inspectOperation, pathRisk } from '../domains/code/operations.js';
 import {
@@ -123,7 +123,7 @@ export function inputDecisions(ledger, paths, evidence, explicit = []) {
     fail('INVALID_INPUT', 'dependsOn 需要已生效的决策编号数组');
   }
   const ids = new Set(explicit);
-  const inputs = new Set([...paths, ...evidence.map(e => relativePath(e.uri))].map(pathKey));
+  const inputs = new Set([...paths, ...evidence.filter(e => e.uri).map(e => relativePath(e.uri))].map(pathKey));
   for (const d of ledger.decisions) {
     if (d.status === 'committed' && d.chosen?.changes?.length && d.paths?.some(p => inputs.has(pathKey(p)))) {
       ids.add(d.id);
@@ -132,12 +132,17 @@ export function inputDecisions(ledger, paths, evidence, explicit = []) {
   return [...ids];
 }
 
-export async function planDecision(root, input) {
+export async function planDecision(root, input, { expectedHash } = {}) {
   const normalized = normalizeDecisionInput(input);
   const mutation = await mutateLedger(root, async (ledger) => {
+    if (expectedHash !== undefined && ledger.integrity.ledgerHash !== expectedHash) fail('REQUEST_CHANGED', '项目已变化');
     getScope(ledger, normalized.scopeId);
     assertCanPlan(ledger, normalized.scopeId);
     const paths = await projectPathsForDecision(root, normalized.paths);
+    if (normalized.evidence.some(e => e.kind === 'statement') &&
+        (paths.length || !['content', 'other', 'scope', 'architecture'].includes(normalized.kind))) {
+      fail('INVALID_INPUT', '对话摘录只能用于无文件目标的讨论');
+    }
     const evidence = await captureEvidence(root, normalized.evidence, normalized.options);
     const riskHint = paths.reduce((risk, path) => maxRisk(risk, pathRisk(path)), normalized.risk ?? 'low');
     const policy = evaluatePolicy({ kind: normalized.kind, risk: riskHint });
@@ -166,9 +171,11 @@ export async function planDecision(root, input) {
       askedAt: null,
       committedAt: null,
     };
+    const automation = matchGrant(ledger, decision);
+    decision.routing = { mode: getParticipationMode(ledger, decision.scopeId),
+      level: classifyDecisionPoint(decision).level, reason: automation.applied ? 'DELEGATED' : automation.reason };
     ledger.decisions.push(decision);
     audit(ledger, 'plan', decision.id, null, decision.actor);
-    const automation = matchGrant(ledger, decision);
     const request = automation.applied ? commitRecommendation(ledger, decision, automation) : null;
     return { decision, policy, automation, request };
   }, { expectedRevision: input.expectedRevision });
@@ -283,6 +290,7 @@ export async function verifyDecision(root, id) {
 
 export async function gateProject(root, { scopeId = 'default', tool = null, path = null, paths, operationId } = {}, options = {}) {
   const ledger = options.ledger ?? await readLedger(root);
+  if (ledger.schemaVersion !== SCHEMA_VERSION) fail('MIGRATION_REQUIRED', '请先升级账本');
   let operation;
   try {
     operation = await inspectOperation(root, { tool, path, paths });

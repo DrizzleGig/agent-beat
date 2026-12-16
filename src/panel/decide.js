@@ -3,9 +3,9 @@
 // or a previously relayed draft can be confirmed. This adapter never creates
 // a decision, invents changes or grants an automatic choice.
 import { fail } from '../core/errors.js';
-import { reviewDecision } from '../core/requests.js';
+import { submitReviewedChoice } from '../core/requests.js';
 
-export async function panelDecisionApply(root, input = {}) {
+export async function panelDecisionApply(root, input = {}, binding = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     fail('INVALID_INPUT', '决定参数必须是 JSON 对象');
   }
@@ -30,14 +30,9 @@ export async function panelDecisionApply(root, input = {}) {
   if (typeof input.confirmation !== 'string') fail('INVALID_INPUT', '需要确认短语');
   const phrase = useDraft ? `decide ${input.id} draft` : `decide ${input.id} ${input.optionId}`;
   if (input.confirmation !== phrase) fail('INVALID_INPUT', '确认短语不匹配');
-  const result = await reviewDecision(root, {
-    id: input.id, expectedRevision: input.expectedRevision,
-  }, {
-    async present() {},
-    async choose() {
-      return useDraft ? { type: 'draft' } : { type: 'option', optionId: input.optionId };
-    },
-  }, 'local-panel');
+  const result = await submitReviewedChoice(root, {
+    ...binding, id: input.id, expectedRevision: input.expectedRevision,
+  }, useDraft ? { type: 'draft' } : { type: 'option', optionId: input.optionId }, 'local-panel');
   if (result.decision?.status !== 'committed' || result.request?.status !== 'consumed') {
     fail('PLAN_CHANGED', '决定确认未生效，请重新查看');
   }

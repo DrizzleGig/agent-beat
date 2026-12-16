@@ -36,7 +36,7 @@ export function createDshToolDefinitions(projectForAgent) {
       }
       try {
         const binding = await bindProject(project.root);
-        const payload = await invokeTool(createService(binding, '0.3.0'), meta.name, rawArgs ?? {});
+        const payload = await invokeTool(createService(binding), meta.name, rawArgs ?? {});
         const plain = JSON.parse(JSON.stringify(payload));
         return plain && typeof plain === 'object' && !Array.isArray(plain) ? plain : { value: plain };
       } catch (error) {

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Beat",
-    "description": "Guards DSH write, edit and apply_patch tool calls against the project's agent-beat decision ledger. Pending or unauthorized protected writes are denied before dispatch. A committed single-target decision gets a pre-write snapshot, and the resulting files are recorded and verified after execution. apply_patch checks every target, including both ends of a move. The plugin auto-discovers a project with .agent-beat from the session working directory; it never approves a decision. Humans confirm decisions in the independent agent-beat terminal. Only the configured write/edit/apply_patch tools are covered; pwsh and other tools are not."
+    "description": "Review consequential choices in a decision tree. Delegate within limits or decide yourself, preview a fork and choose a different or custom answer. DSH checks local write, edit and apply_patch calls. The default guardTools set (write/edit/apply_patch) excludes pwsh and external processes. Native branching needs a verified session anchor."
   }
 }

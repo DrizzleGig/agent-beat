@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   classifyDecisionPoint, getParticipationMode, getStatus, initLedger, planDecision, readLedger,
-  setParticipationMode,
 } from '../src/core/index.js';
+import { setParticipationMode } from '../src/core/decision-points.js';
 import { authorizeAuto } from '../src/core/delegations.js';
 import { reviewDecision } from '../src/core/requests.js';
 
@@ -88,7 +88,49 @@ test('setParticipationMode rejects invalid modes and stale revisions', async t =
   const root = await setup(t);
   await assert.rejects(setParticipationMode(root, { mode: 'anything' }), { code: 'INVALID_INPUT' });
   const revision = (await readLedger(root)).revision;
-  await assert.rejects(setParticipationMode(root, { mode: 'every', expectedRevision: revision + 1 }), {
+  await assert.rejects(setParticipationMode(root, { mode: 'every', expectedRevision: revision + 1 }, 'local-terminal'), {
     code: 'REVISION_CONFLICT',
   });
+});
+
+test('visible stakes drive critical participation even when the model labels them content', async t => {
+  const root = await setup(t);
+  await authorize(root, 'content', 'doc', 'tone');
+  const set = async mode => setParticipationMode(root, {
+    mode, expectedRevision: (await readLedger(root)).revision,
+  }, 'dsh-client');
+  await set('critical');
+  const data = proposal();
+  data.question = '默认开启同步并共享用户数据吗？';
+  const result = await planDecision(root, data);
+  assert.equal(result.automation.reason, 'MODE_CRITICAL');
+  assert.equal(result.decision.routing.level, 'material');
+  assert.match(classifyDecisionPoint(result.decision).reasons.join(' '), /数据去向/);
+  await set('auto');
+  const { gateProject } = await import('../src/core/decisions.js');
+  assert.equal((await gateProject(root, { tool: 'write', path: 'notes.md' })).code, 'PENDING_DECISIONS');
+  assert.equal((await gateProject(root, { tool: 'write', path: 'else.md' })).allowed, true);
+  assert.equal((await readLedger(root)).decisions[0].routing.mode, 'critical');
+  assert.equal('setParticipationMode' in (await import('../src/root.js')), false);
+});
+
+test('a conversation choice can be reviewed, replayed and forked without giving write authority', async t => {
+  const root = await setup(t);
+  const input = { ...proposal(), evidence: [{ kind: 'statement', id: 'e', quote: '读者是初学者' }] };
+  await assert.rejects(planDecision(root, input), { code: 'INVALID_INPUT' });
+  const { decision } = await planDecision(root, { ...input, paths: [] });
+  assert.equal(decision.evidence[0].uri, null);
+  await reviewDecision(root, { id: decision.id }, { present() {}, choose: () => ({ type: 'option', optionId: 'a' }) });
+  const { previewRevert } = await import('../src/core/rollback.js');
+  const view = await previewRevert(root, { id: decision.id, fork: true });
+  assert.equal(view.files.length, 0);
+  assert.equal(view.facts.length, 1);
+});
+test('keeping the current result protects its target even for an ordinary choice', async t => {
+  const root = await setup(t);
+  const { decision } = await planDecision(root, proposal());
+  await reviewDecision(root, { id: decision.id }, { present() {}, choose: () => ({ type: 'option', optionId: 'b' }) });
+  const { gateProject } = await import('../src/core/decisions.js');
+  assert.equal((await gateProject(root, { tool: 'write', path: 'notes.md' })).code, 'DECISION_REQUIRED');
+  assert.equal((await gateProject(root, { tool: 'write', path: 'other.md' })).allowed, true);
 });

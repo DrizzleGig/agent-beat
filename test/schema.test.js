@@ -22,11 +22,11 @@ function errorCode(fn) {
   assert.fail('expected an AgentBeatError');
 }
 
-test('emptyLedger has schema v3, a valid hash, and survives validation', async (t) => {
+test('emptyLedger has schema v4, a valid hash, and survives validation', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'agent-beat-schema-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const ledger = emptyLedger({ name: 'demo', root });
-  assert.equal(ledger.schemaVersion, 3);
+  assert.equal(ledger.schemaVersion, 4);
   assert.equal(ledger.revision, 0);
   assert.equal(ledger.scopes[0].id, 'default');
   assert.match(ledger.integrity.ledgerHash, /^[a-f0-9]{64}$/);

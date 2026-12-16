@@ -126,6 +126,7 @@ function applyPlan(ledger, plan, confirmedBy = 'local-terminal') {
       dependsOn: inputDecisions(ledger, paths, evidence, original.dependsOn),
       draft: null, chosen: null, requestId: null, actor, createdAt: nowIso(), askedAt: null, committedAt: null,
     };
+    fork.routing = { mode: ledger.participation.modeByScope[scopeId], reason: 'FORK' };
     ledger.decisions.push(fork);
     audit(ledger, 'fork', fork.id, original.id, actor);
   }

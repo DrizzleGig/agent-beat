@@ -1,23 +1,25 @@
 ---
 name: agent-beat
-description: Use when a local project has an agent-beat MCP server and the assistant must record or review important decisions, ask the user one question at a time, or find out which decisions are still in effect. Covers status checks, proposals, waiting for independent human confirmation, snapshots, verification and revert previews.
+description: Use for an initialized agent-beat project with native or MCP beat_* tools. Identify choices that affect outcomes, record their alternatives, respect the user's participation setting and continue from confirmed decisions.
 ---
 
 # agent-beat
 
-agent-beat keeps the important choices behind an AI-assisted task: the options, the recommendation, the actual choice, its source and the files affected. The user can later trace a result back to a decision, choose differently and continue on a new branch.
+Record choices that could change the result. Leave execution steps to the agent. Keep the question, alternatives, recommendation, actual choice, source and affected files available for review.
 
 This Skill is **procedural guidance only**. It does not intercept tools and does not give the assistant permission to approve, grant automation, execute a revert or edit files. Those limits are enforced by the agent-beat core and the host's own permissions. Without a host hook or another external guard, an editor or shell can still modify files; never claim that a write was blocked unless a host hook actually refused it.
 
-The MCP server is started by the user with one explicit `--root <project>` and exposes exactly these tools. No tool accepts a different root, initializes a project, manages locks, reads terminal input or runs arbitrary commands.
+Native DSH tools follow the active session directory. A stdio MCP server is bound to one explicit project root. No tool accepts a different root or issues a human confirmation.
 
 ## When to check and propose
 
 - **Check `beat_status`** at the start of a task, before proposing, after a write or error, after the user changes their mind, and before resuming in a new conversation. Use it to poll. Do not poll with `beat_next`.
 - **Check `beat_compile`** when starting a new conversation or continuing a fork. It returns current facts, open obligations, pending questions and output states. Only `verified: true` means the current files and checks passed; `recorded` only means a registration exists.
-- **Propose with `beat_plan`** before a choice that changes deliverables, facts, scope or risk. Do not create a proposal for trivial reads, formatting-only work or repeated calls already covered by an existing decision. One scope has at most one open question.
-- **Use evidence** (a local file with a quoted excerpt, a fixed `node-check` syntax check or a `json-equals` assertion). Never invent test results or rely on an unsupported evidence kind.
-- **Never self-approve.** The MCP tools have no path to approve a decision, create/expand an automatic grant or apply a revert. Passing an option to `beat_decide` only records a model-relayed draft. The user confirms in an independent interactive terminal or, for an existing option or saved draft, an authenticated local panel.
+- **Propose with `beat_plan`** before selecting between meaningful outcomes. Ask what would be different if another reasonable choice were used. Examples include preserving leading zeros, choosing an audience, interpreting missing values, changing compatibility, sharing data or assuming a budget. Reads, formatting and repeated execution of an already decided plan usually need no new decision. One scope has at most one open question.
+- **Respect participation** from `beat_status`. In every mode, submit material choices and routine choices with real alternatives. Let core decide whether an existing grant applies. Never switch modes for the user. If `automation.applied` is false, present the question and wait before doing the affected work.
+- **For discussion only**, supply `paths: []` and a short public excerpt such as `{ "id": "basis", "kind": "statement", "quote": "The audience is new to the topic" }`. Reference its id in the changes. Never use hidden reasoning as evidence or a statement for a file target. Before delivery, check whether any assumptions changed the result without a recorded choice. Surface omissions honestly. Earlier untracked file versions cannot be reconstructed from a late proposal.
+- **Use local evidence for files** (a local file with a quoted excerpt, a fixed `node-check` syntax check or a `json-equals` assertion). Never invent test results or rely on an unsupported evidence kind.
+- **Never self-approve.** The model can relay a draft. A user can confirm in the independent terminal, authenticated local panel or owner-only DSH workbench.
 
 ## Tool reference
 
@@ -39,7 +41,7 @@ Success results include `revision`. Errors from a known tool, including argument
 ## Working flow
 
 1. **Read the revision.** Call `beat_status` (or `beat_list`) and remember its `revision`. Do not reuse a revision after any write.
-2. **If a question is pending**, present it to the user. If the user already gave an answer in chat, relay it with `beat_decide`; then tell the user to confirm in a terminal or an authenticated local panel (which can only confirm an existing option or saved draft):
+2. **If a question is pending**, show alternatives, the recommendation, its reason, risks and existing draft. Relay a user answer with `beat_decide` when appropriate. Wait for a human to confirm in the terminal, local panel or DSH workbench.
    - terminal: `agent-beat decide --id <decisionId>` and choose the option, a custom answer, or cancel.
    - A relayed custom answer first stores text only. If structured changes are needed, relay them separately with the same custom text; the decision still waits for the user to review and confirm.
    - If the user gave an option id, `beat_decide { id, optionId }` keeps it as a draft. Never relay an answer the user did not give.
@@ -56,7 +58,7 @@ Success results include `revision`. Errors from a known tool, including argument
    - `beat_artifact { id, operationId, phase: "record" }` registers the actual bytes (and any prepared checks).
    - `beat_verify { id }` rechecks evidence and outputs. Report a failed check or drift; never overwrite unknown content to make it pass.
 7. **Rechecking a write group:** `beat_gate` with the same operation id is allowed to be called again. An `ARTIFACT_REQUIRED` result means prepare first; `OPERATION_MISMATCH` means the id, scope or path group is wrong; `ARTIFACT_DRIFT` means the file changed after the baseline.
-8. **Changing your mind / forks:** `beat_revert` only previews. Tell the user the exact terminal command, for example `agent-beat revert --id d-0001 --fork --apply`, and wait for them to run it in a separate interactive terminal. After a fork, the old route remains; the new decision waits for human selection. Use `beat_compile` for the new branch. Never say a revert happened after a preview.
+8. **Changing a choice.** `beat_revert` only previews. In DSH, the user can open the decision tree, inspect the impact, confirm the fork, make a new choice and review the continuation brief before sending it in the child. A terminal user can run `agent-beat revert --id d-0001 --fork --apply`. Read `beat_status` and `beat_compile` again before resuming. Follow the active choice even if inherited messages contain an earlier answer.
 
 ## Waiting and resuming
 
@@ -108,7 +110,7 @@ The project must already be initialized by the user with `agent-beat init`. The 
 - `LEDGER_CORRUPT` / `RECOVERY_REQUIRED` / `PROJECT_QUARANTINED`: use `agent-beat doctor`; recovery is a human action.
 - `INVALID_INPUT` at startup: pass exactly one `--root <dir>`; no other flags are accepted.
 
-Human-only terminal actions (the assistant may tell the user to run them but must not simulate them): `agent-beat init`, `agent-beat decide --id <id>`, `agent-beat auto ...`, `agent-beat revert --id <id> [--fork] --apply`, `agent-beat artifact ... --phase abort`, `agent-beat recover`, `agent-beat migrate`. Interactive commands require a real terminal and cannot be confirmed by flags, pipes or the model. An authenticated local panel can separately confirm an existing option or saved draft and apply a previewed revert; it cannot create a decision, grant automation, accept free-form custom content or run arbitrary commands.
+The terminal offers interactive review, grant and recovery commands. Do not simulate those commands. The authenticated panel also supports structured creation, custom drafts, cancellation, participation, grants and confirmed reverts. The owner-only DSH workbench supports review and participation, but cannot issue a grant. Model-facing tools have no approval channel.
 
 ## Positive example (one valid sequence)
 

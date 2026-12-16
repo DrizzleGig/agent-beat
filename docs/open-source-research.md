@@ -6,6 +6,28 @@
 
 建议保留自己的决策对象和文件事务，只在 MCP 层试用官方 SDK。第一版的决策卡要能回答**人选了什么、依据是什么、允许改哪里、实际改了什么、现在还能退到哪里**。
 
+## 2026-12-16 更新 · 什么时候让人选择，怎么从选择处继续
+
+| 开源项目与一手资料 | 适用问题 | 在 agent-beat 中的实现与取舍 |
+| --- | --- | --- |
+| [OpenCode Question](https://opencode.ai/docs/tools/#question) | 执行中如何交给用户。问题包含候选并支持自由回答。 | 把问题、推荐理由、费用、风险与维持现状的理由放在同一节点。自定义原文和结构化目标先存草稿，再由人确认。见 [工作台](../src/hosts/dsh/client.js)。 |
+| [OpenAI Agents SDK 人工确认](https://github.com/openai/openai-agents-python/blob/main/docs/human_in_the_loop.md) | 一次运行怎样暂停等待审批，再凭状态继续。 | 把授权、待选问题、决定回执分开。已在等人的决定不能被未来的自动模式放行。审批只覆盖已核对的内容，也可以取消。见 [请求](../src/core/requests.js) 与 [授权](../src/core/delegations.js)。 |
+| [LangGraph time travel](https://docs.langchain.com/oss/python/langgraph/use-time-travel) | 怎样从历史检查点建立新分支。后继节点会重新执行，外部调用也可能重复。 | 旧记录保留，回退前计算后继依赖，改选创建新编号。外部副作用不随文件恢复，续接使用待发送草稿。见 [回退](../src/core/rollback.js)。 |
+| [Pi 会话格式](https://docs.pi.dev/latest/session-format) | 用稳定编号和父编号保存多条对话路线。 | 决策分支用 `forkedFrom` 标记，文件、事实和显式依赖另外建图。原会话和派生会话用宿主日志关联。见 [图](../src/core/graph.js) 与 [宿主日志](../src/hosts/dsh/branches.js)。 |
+| [Aider Git integration](https://aider.chat/docs/git.html) | 如何避免撤回 AI 工作时抹去用户已有编辑。Aider 会保护已有未提交内容。 | 保存实际写入前的文件版本，核验写后状态和连续性。目标发生漂移就停止。保留 Git 索引和工作目录里的用户原始修改，不自动创建 Git 提交。见 [快照](../src/core/snapshots.js)。 |
+
+### 如何识别值得记录的选择
+
+这些项目分别处理交互、授权、分支与内容保护。要知道“某一步是否值得询问”，还需判断哪几种合理结果会发生变化。agent-beat 在 [提案分析](../src/core/discovery.js) 和 [宿主观察](../src/hosts/dsh/observation.js) 中区分三个时机。
+
+- **行动前**由助手列出会改变结果的备选。默认行为、口径、范围、受众、成本和承诺都是强信号。分级结合候选差异、字段、路径和风险。
+- **写入前**检查变化的文本与未决问题。普通读文件和机械执行不构造问题，发现未登记的相关变化时要求先提案。
+- **回答后**提示公开文本中的可能遗漏，同一回答里的不同取舍可以逐条补录或忽略。补录记录新的决策点，无法重建未被宿主记录的旧文件。
+
+以上是设计借鉴，没有引入这些项目的运行时依赖。下一步校准应分开统计漏掉的选择、被误当成决策的执行步骤，以及被重复询问的同一选择。测试应包括同一任务改写表达、不同语言、纯文本任务和多个独立文件。详见[当前实现与验证](phase-10-decision-review.md)。
+
+## 早期调研
+
 ## 如何读这份对照
 
 通过 GitHub 中英文检索、仓库文件与官方协议文档筛选。关键词包括 `approval gate MCP`、`human-in-the-loop`、`decision ledger`、`PreToolUse`、`checkpoint rewind`、`人工审批`、`产物失效`。入选条件是有可追溯的实现、测试、设计记录或格式规范，且能改变一项开发选择。

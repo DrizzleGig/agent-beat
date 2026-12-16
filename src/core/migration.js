@@ -1,4 +1,4 @@
-// Only agent-beat v1 is eligible. No discovery or loading of other products.
+// Only agent-beat v1–v3 are eligible. No discovery or loading of other products.
 import { fail } from './errors.js';
 import { newAuditId, nowIso } from './ids.js';
 import { OPEN_DECISION_STATUSES, recommendedOptionId, SCHEMA_VERSION } from './schema.js';
@@ -8,7 +8,7 @@ export function describeMigration(data) {
   const gaps = [];
   const open = new Set();
   const active = new Set();
-  if (data.schemaVersion < SCHEMA_VERSION && (data.artifacts.length || data.transactions.length)) {
+  if (data.schemaVersion < 3 && (data.artifacts.length || data.transactions.length)) {
     conflicts.push({ code: 'UNKNOWN_ARTIFACT_HISTORY' });
   }
   if (data.schemaVersion === 2 && data.decisions.length) gaps.push({ code: 'NO_VERIFIED_SNAPSHOTS' });
@@ -53,7 +53,11 @@ export function upgradeLedger(draft, expectedHash) {
   draft.schemaVersion = SCHEMA_VERSION;
   if (preview.from === 1) normalizeV1(draft);
   // Preserve old signed card content. Only new decisions have a known file baseline.
-  for (const d of draft.decisions) d.importedVersion = preview.from;
+  if (preview.from < 3) for (const d of draft.decisions) d.importedVersion = preview.from;
+  // v3 already has verifiable files, decisions and transaction receipts.
+  const prior = draft.participation?.modeByScope ?? {};
+  draft.participation = { modeByScope: Object.fromEntries(
+    draft.scopes.map(({ id }) => [id, Object.hasOwn(prior, id) ? prior[id] : 'auto'])) };
   draft.audit.push({
     id: newAuditId(draft.audit), at: nowIso(), actor: { host: 'cli', agentId: null },
     action: 'migrate', target: draft.project.id, reason: `agent-beat v${preview.from} → v${SCHEMA_VERSION}`,

@@ -201,6 +201,14 @@ async function changeLedger(root, mutate, expectedRevision, archive, transaction
     }
     const draft = cloneJson(current);
     const result = await mutate(draft);
+    if (!archive) {
+      for (const scope of draft.scopes) {
+        if (!current.scopes.some(s => s.id === scope.id) && !Object.hasOwn(draft.participation.modeByScope, scope.id)) {
+          Object.defineProperty(draft.participation.modeByScope, scope.id,
+            { value: 'auto', writable: true, enumerable: true, configurable: true });
+        }
+      }
+    }
     await lock.assertOwned();
     if (draft.revision !== current.revision || (!archive && draft.schemaVersion !== current.schemaVersion)) {
       fail('LEDGER_CORRUPT', 'mutate 回调不能修改 revision 或 schemaVersion');

@@ -135,9 +135,11 @@ export function evaluateGate({ ledger, scopeId = 'default', tool = null, path = 
   const touched = new Set(op.paths.map(pathKey));
   const overlaps = d => d.paths?.some(file => touched.has(pathKey(file)));
   const pending = ledger.decisions.filter(d => OPEN_DECISION_STATUSES.includes(d.status) &&
-    (op.type === 'summary' ? d.scopeId === scopeId : (d.paths?.length ? overlaps(d) : protectedWrite)));
-  const blocking = pending.filter(d => (d.action ?? 'gate') === 'gate');
-  info.advisoryDecisionIds = pending.filter(d => d.action === 'ask').map(d => d.id);
+    (op.type === 'summary' ? d.scopeId === scopeId : (d.paths?.length ? overlaps(d) :
+      protectedWrite && !d.evidence?.some(e => e.kind === 'statement'))));
+  // Once a decision is pending, a mode switch cannot silently release its related writes.
+  const blocking = pending.filter(d => ledger.schemaVersion >= 4 || (d.action ?? 'gate') === 'gate');
+  info.advisoryDecisionIds = pending.filter(d => !blocking.includes(d)).map(d => d.id);
   const risk = op.paths.reduce((level, file) => maxRisk(level, pathRisk(file)), op.destructive ? 'critical' : 'low');
   if (blocking.length) {
     const incomplete = blocking.some(d => d.draft?.customText && !d.draft.changes.length);
@@ -150,7 +152,25 @@ export function evaluateGate({ ledger, scopeId = 'default', tool = null, path = 
   if (staged?.length) {
     return result('ARTIFACT_REQUIRED', '目标已有写前登记，请核对操作编号', 'high', staged.map(a => a.decisionId));
   }
-  const related = ledger.decisions.filter(d => d.status === 'committed' && d.action === 'gate' && overlaps(d));
+  const committed = ledger.decisions.filter(d => d.status === 'committed' && overlaps(d))
+    .sort((a, b) => (a.commitRevision ?? 0) - (b.commitRevision ?? 0));
+  const byPath = new Map();
+  for (const d of committed) for (const file of d.paths) {
+    if (touched.has(pathKey(file))) byPath.set(pathKey(file), d);
+  }
+  const kept = [...new Set(byPath.values())].filter(d =>
+    d.options.some(o => o.id === d.chosen?.optionId && o.statusQuo));
+  if (kept.length) return result('DECISION_REQUIRED', '已选择保持现状，修改该目标需要新的选择',
+    risk, kept.map(d => d.id));
+  // Tool authorization includes the first execution of a human or policy
+  // choice. Proposal evaluation (no operation) only checks delegation rules.
+  if (operation && !op.destructive && ledger.schemaVersion >= 4) {
+    const untracked = [...new Set(byPath.values())].filter(d => !d.importedVersion &&
+      d.chosen?.changes?.length && !ledger.artifacts.some(a => a.decisionId === d.id && a.status !== 'aborted'));
+    if (untracked.length) return result('ARTIFACT_REQUIRED', '需要绑定决定并保存写入前的文件版本',
+      risk, untracked.map(d => d.id));
+  }
+  const related = committed.filter(d => d.action === 'gate');
   if (related.length) {
     const latest = related.at(-1);
     const approved = latest.resolvedBy === 'human' && latest.chosen?.changes?.length;

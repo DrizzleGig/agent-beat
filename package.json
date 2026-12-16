@@ -1,6 +1,6 @@
 {
   "name": "agent-beat",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Local decision history, human review and risk-based checks for AI agents.",
   "author": "DrizzleGig",
   "license": "MIT",
@@ -79,6 +79,8 @@
     "verify:dsh-flow": "node scripts/verify-dsh-flow.js",
     "verify:dsh-question": "node scripts/verify-dsh-question.js",
     "verify:dsh-web-question": "node scripts/verify-dsh-web-question.js",
+    "verify:dsh-discussion": "node scripts/verify-dsh-web-branch.js --discussion",
+    "verify:dsh-workbench": "node scripts/verify-dsh-web-branch.js --workbench",
     "verify:dsh-web-branch": "node scripts/verify-dsh-web-branch.js",
     "verify:dsh-apply-patch": "node scripts/verify-dsh-apply-patch.js",
     "verify:dsh-path-safety": "node scripts/verify-dsh-path-safety.js",
@@ -110,6 +112,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0"
+    "@modelcontextprotocol/client": "2.5.0",
+    "react": "18.3.1",
+    "react-test-renderer": "18.3.1"
   }
 }

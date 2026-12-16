@@ -8,7 +8,7 @@ import { requireReferences, verifyEvidence } from './evidence.js';
 import { projectPathsForDecision } from './paths.js';
 import { applyChanges, applyObligations, audit, getScope } from './decisions.js';
 import { assertText, cardHash, cloneJson, normalizeChanges, OPEN_DECISION_STATUSES } from './schema.js';
-import { LOCAL_CONFIRMERS } from './timeline.js';
+import { LOCAL_CONFIRMERS, DECISION_CONFIRMERS } from './timeline.js';
 
 const REQUEST_LIFETIME_MS = 15 * 60_000;
 const TERMINAL = 'local-terminal';
@@ -69,16 +69,7 @@ async function prepare(root, { id, scopeId = 'default', expectedRevision }) {
     }
     const reused = Boolean(request);
     if (!request) {
-      request = {
-        id: newRequestId(ledger.requests), projectId: ledger.project.id, scopeId: decision.scopeId,
-        decisionId: decision.id, contentHash: hash, context, expectedRevision: ledger.revision + 1,
-        createdAt: nowIso(), expiresAt: new Date(Date.now() + REQUEST_LIFETIME_MS).toISOString(),
-        status: 'pending', origin: null, confirmedBy: null, displayedAt: null,
-        draft: cloneJson(decision.draft),
-      };
-      ledger.requests.push(request);
-      decision.requestId = request.id;
-      audit(ledger, 'request', decision.id, request.id, { host: 'core', agentId: null });
+      request = issue(ledger, decision, context, hash);
     }
     return { decision, request, alreadyAsked: Boolean(request.displayedAt), reused };
   }, { expectedRevision }));
@@ -200,18 +191,7 @@ export async function reviewDecision(root, { id, expectedRevision }, channel, co
   await channel.present(cloneJson(card));
   const shown = pack(await mutateLedger(root, ledger => {
     const { decision, request } = boundCard(ledger, card);
-    if (!request.displayedAt) {
-      request.displayedAt = nowIso();
-      request.status = 'displayed';
-      request.expectedRevision = ledger.revision + 1;
-      if (decision.status === 'proposed') decision.status = 'asked';
-      if (!decision.askedAt) {
-        decision.askedAt = request.displayedAt;
-        audit(ledger, 'ask', decision.id, request.id, reviewer);
-      } else {
-        audit(ledger, 'redisplay', decision.id, request.id, reviewer);
-      }
-    }
+    displayed(ledger, decision, request, reviewer);
     return { decision, request };
   }, { expectedRevision: card.revision }));
 
@@ -220,27 +200,84 @@ export async function reviewDecision(root, { id, expectedRevision }, channel, co
   return pack(await mutateLedger(root, async ledger => {
     const { decision, request } = boundCard(ledger, shown);
     if (request.status !== 'displayed' || !request.displayedAt) fail('REQUEST_CHANGED', '尚未展示当前卡片');
-    if (answer.type === 'cancel') {
-      decision.status = 'cancelled';
-      request.status = 'cancelled';
-      request.closedAt = nowIso();
-      request.confirmedBy = reviewer.host;
-      audit(ledger, 'cancel', decision.id, request.id, reviewer);
-      return { decision, request };
-    }
-    if (answer.type === 'custom') {
-      const draft = customDraft(answer.customText, 'author');
-      request.status = 'answered';
-      request.origin = 'author';
-      request.answer = draft.customText;
-      request.closedAt = nowIso();
-      decision.requestId = null;
-      return { ...saveDraft(ledger, decision, draft, reviewer), request };
-    }
-    if (!['option', 'draft'].includes(answer.type)) fail('INVALID_INPUT', '没有有效选择');
-    await projectPathsForDecision(root, decision.paths);
-    await verifyEvidence(root, decision);
-    boundCard(ledger, shown);
-    return commitChoice(ledger, decision, request, answer, reviewer);
+    return resolveAnswer(root, ledger, decision, request, answer, reviewer, () => boundCard(ledger, shown));
   }, { expectedRevision: shown.revision }));
+}
+
+function issue(ledger, decision, context, hash) {
+  const request = {
+    id: newRequestId(ledger.requests), projectId: ledger.project.id, scopeId: decision.scopeId,
+    decisionId: decision.id, contentHash: hash, context, expectedRevision: ledger.revision + 1,
+    createdAt: nowIso(), expiresAt: new Date(Date.now() + REQUEST_LIFETIME_MS).toISOString(),
+    status: 'pending', origin: null, confirmedBy: null, displayedAt: null,
+    draft: cloneJson(decision.draft),
+  };
+  ledger.requests.push(request);
+  decision.requestId = request.id;
+  audit(ledger, 'request', decision.id, request.id, { host: 'core', agentId: null });
+  return request;
+}
+
+function displayed(ledger, decision, request, reviewer) {
+  if (!request.displayedAt) {
+    request.displayedAt = nowIso();
+    request.status = 'displayed';
+    request.expectedRevision = ledger.revision + 1;
+    if (decision.status === 'proposed') decision.status = 'asked';
+    if (!decision.askedAt) {
+      decision.askedAt = request.displayedAt;
+      audit(ledger, 'ask', decision.id, request.id, reviewer);
+    } else {
+      audit(ledger, 'redisplay', decision.id, request.id, reviewer);
+    }
+  }
+}
+
+async function resolveAnswer(root, ledger, decision, request, answer, reviewer, recheck) {
+  if (answer.type === 'cancel') {
+    decision.status = 'cancelled';
+    request.status = 'cancelled';
+    request.closedAt = nowIso();
+    request.confirmedBy = reviewer.host;
+    audit(ledger, 'cancel', decision.id, request.id, reviewer);
+    return { decision, request };
+  }
+  if (answer.type === 'custom') {
+    const changes = normalizeChanges(answer.changes);
+    if (changes.length) requireReferences(decision.evidence, changes);
+    const draft = customDraft(answer.customText, 'author', changes);
+    request.status = 'answered';
+    request.origin = 'author';
+    request.answer = draft.customText;
+    request.closedAt = nowIso();
+    decision.requestId = null;
+    return { ...saveDraft(ledger, decision, draft, reviewer), request };
+  }
+  if (!['option', 'draft'].includes(answer.type)) fail('INVALID_INPUT', '没有有效选择');
+  await projectPathsForDecision(root, decision.paths);
+  await verifyEvidence(root, decision);
+  recheck?.();
+  return commitChoice(ledger, decision, request, answer, reviewer);
+}
+
+// The authenticated view has already displayed the card. Issuing its receipt,
+// recording display and applying the response must succeed or fail together.
+export async function submitReviewedChoice(root, {
+  id, scopeId, expectedRevision, expectedHash,
+}, answer, confirmedBy) {
+  if (!DECISION_CONFIRMERS.includes(confirmedBy) || !Number.isSafeInteger(expectedRevision) ||
+      (confirmedBy === 'dsh-client' && (!expectedHash || !scopeId))) fail('INVALID_INPUT', '缺少确认上下文');
+  const reviewer = { host: confirmedBy, agentId: null };
+  return pack(await mutateLedger(root, async ledger => {
+    const decision = findOpen(ledger, id);
+    if ((expectedHash && expectedHash !== ledger.integrity.ledgerHash) ||
+        (scopeId && scopeId !== decision.scopeId)) fail('REQUEST_CHANGED', '项目或范围已变化');
+    const previous = activeRequest(ledger, decision);
+    if (previous) retire(ledger, decision, previous,
+      Date.parse(previous.expiresAt) <= Date.now() ? 'expired' : 'superseded');
+    const context = contextFor(ledger, decision);
+    const request = issue(ledger, decision, context, cardHash(ledger.project.id, context, decision));
+    displayed(ledger, decision, request, reviewer);
+    return resolveAnswer(root, ledger, decision, request, answer, reviewer);
+  }, { expectedRevision }));
 }

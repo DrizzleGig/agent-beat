@@ -125,6 +125,7 @@ function statusView(status) {
       pending: status.pending.map(pendingView),
       next: status.next == null ? null : pendingView(status.next),
     },
+    participation: status.participation,
     auto: autoView(status.auto),
   };
 }
@@ -437,7 +438,7 @@ const TOOLS = [
     schema: inputSchemas.plan,
     annotations: { readOnlyHint: false, destructiveHint: false },
     description:
-      'Propose a decision with options, evidence, target paths and optional dependencies. Requires expectedRevision (from beat_status) so a retried call cannot duplicate the proposal or consume a user delegation twice. The core may auto-commit only under an existing user grant; this tool cannot grant, expand or lower authorization and never writes project files.',
+      'Before committing to a result-changing tradeoff, propose its actual alternatives, evidence, costs, risks and targets. For conversation-only decisions use a statement quote with no paths. Wait for a choice before acting. Requires expectedRevision (from beat_status) so a retried call cannot duplicate the proposal or consume a user delegation twice. The core may auto-commit only under an existing user grant; this tool cannot grant, expand or lower authorization and never writes project files.',
     run: service => async (args) => {
       await assertBound(service);
       const { scopeId = 'default', ...input } = args;

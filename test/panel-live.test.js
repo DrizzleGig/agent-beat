@@ -573,7 +573,7 @@ test('the panel saves an author custom answer with a diff, then confirms that dr
   assert.equal(decision.status, 'answered');
   assert.equal(decision.draft.origin, 'author');
   assert.equal(decision.draft.customText, '改为第三条路');
-  assert.equal(decision.draft.changesOrigin, 'model-relayed');
+  assert.equal(decision.draft.changesOrigin, 'author');
   assert.deepEqual(decision.draft.changes, [
     { entity: 'api', key: 'version', from: 1, to: 3, evidenceId: 'doc' },
   ]);
@@ -924,4 +924,23 @@ test('CLI, live MCP and the authenticated panel see the same pending decision an
   assert.equal(otherStatus.json.scope.pending.length, 0);
   assert.equal(runCli(['status', '--json'], other).json.revision, 0);
   assert.equal(runCli(['status', '--json'], root).json.revision, revision);
+});
+
+test('changing panel participation needs the owner session, exact phrase and current revision', async t => {
+  const root = await setup(t);
+  const panel = await startPanel({ root });
+  t.after(() => panel.close());
+  const { cookie } = await establish(panel);
+  const expectedRevision = (await state(panel, cookie)).json.revision;
+  const update = (confirmation, token = cookie) => request(panel, {
+    method: 'POST', path: '/api/participation', headers: { Origin: panel.origin, Cookie: token },
+    body: { mode: 'every', expectedRevision, confirmation },
+  });
+  assert.equal((await update('mode every', '')).status, 401);
+  assert.notEqual((await update('mode auto')).status, 200);
+  assert.equal((await update('mode every')).status, 200);
+  assert.notEqual((await update('mode every')).status, 200);
+  const value = (await state(panel, cookie)).json;
+  assert.equal(value.participation.mode, 'every');
+  assert.equal(value.auto, null);
 });

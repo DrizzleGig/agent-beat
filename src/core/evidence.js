@@ -95,6 +95,13 @@ export function checkDescriptor(descriptor, replay = false) {
 
 async function capture(root, descriptor, replay = false, source) {
   const { id, kind } = descriptor;
+  if (kind === 'statement') {
+    if (!replay && Object.keys(descriptor).some(k => !['id', 'kind', 'quote'].includes(k))) {
+      fail('INVALID_INPUT', '对话摘录只接受原文');
+    }
+    const quote = assertText(descriptor.quote, 'quote', { max: 500 });
+    return { id, kind, quote, uri: null, hash: digest(quote), size: Buffer.byteLength(quote) };
+  }
   const uri = checkDescriptor(descriptor, replay);
   const bytes = await source?.(uri) ?? await fileBytes(root, uri);
   const item = { id, kind, uri, hash: digest(bytes), size: bytes.length, ...excerpt(descriptor, bytes) };

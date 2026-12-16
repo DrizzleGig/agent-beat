@@ -5,8 +5,9 @@
 // server still requires the authenticated loopback session and same-origin
 // request before calling these helpers.
 import { fail } from '../core/errors.js';
+import { setParticipationMode } from '../core/decision-points.js';
 import { planDecision } from '../core/decisions.js';
-import { decideDecision, reviewDecision } from '../core/requests.js';
+import { submitReviewedChoice } from '../core/requests.js';
 import { authorizeAuto, revokeAuto } from '../core/delegations.js';
 
 function plain(input) {
@@ -32,6 +33,15 @@ function revision(value) {
 
 function phrase(value, expected) {
   if (typeof value !== 'string' || value !== expected) fail('INVALID_INPUT', '确认短语不匹配');
+}
+
+export async function panelParticipation(root, input, { scopeId, expectedHash }) {
+  plain(input);
+  allowed(input, ['mode', 'expectedRevision', 'confirmation']);
+  phrase(input.confirmation, 'mode ' + input.mode);
+  return setParticipationMode(root, {
+    scopeId, mode: input.mode, expectedRevision: revision(input.expectedRevision), expectedHash,
+  }, 'local-panel');
 }
 
 /** Create a new pending decision from panel-provided structured input. */
@@ -70,7 +80,7 @@ export async function panelDecisionCreate(root, input = {}, { scopeId = 'default
  * optional; without one the decision remains answered but is not confirmable
  * (the core rejects PENDING_STRUCTURED_CHANGES at confirmation).
  */
-export async function panelDecisionCustom(root, input = {}) {
+export async function panelDecisionCustom(root, input = {}, binding = {}) {
   plain(input);
   allowed(input, ['id', 'customText', 'changes', 'expectedRevision', 'confirmation']);
   if (typeof input.id !== 'string' || !input.id) fail('INVALID_INPUT', '需要决定编号');
@@ -82,20 +92,9 @@ export async function panelDecisionCustom(root, input = {}) {
   }
   const expectedRevision = revision(input.expectedRevision);
   phrase(input.confirmation, `custom ${input.id}`);
-  const saved = await reviewDecision(root, { id: input.id, expectedRevision }, {
-    async present() {},
-    async choose() { return { type: 'custom', customText: input.customText }; },
+  const result = await submitReviewedChoice(root, { ...binding, id: input.id, expectedRevision }, {
+    type: 'custom', customText: input.customText, changes: input.changes ?? [],
   }, 'local-panel');
-  if (saved.decision?.status !== 'answered' || saved.decision?.draft?.customText !== input.customText) {
-    fail('PLAN_CHANGED', '自定回答没有保存，请重新查看');
-  }
-  let result = saved;
-  const changes = Array.isArray(input.changes) ? input.changes : [];
-  if (changes.length) {
-    result = await decideDecision(root, {
-      id: input.id, changes, expectedRevision: saved.revision,
-    });
-  }
   const draft = result.decision?.draft;
   const hasChanges = Boolean(draft?.changes?.length);
   return {
@@ -113,16 +112,13 @@ export async function panelDecisionCustom(root, input = {}) {
 }
 
 /** Cancel an open decision; this is a local-panel human action, not an answer. */
-export async function panelDecisionCancel(root, input = {}) {
+export async function panelDecisionCancel(root, input = {}, binding = {}) {
   plain(input);
   allowed(input, ['id', 'expectedRevision', 'confirmation']);
   if (typeof input.id !== 'string' || !input.id) fail('INVALID_INPUT', '需要决定编号');
   const expectedRevision = revision(input.expectedRevision);
   phrase(input.confirmation, `cancel ${input.id}`);
-  const result = await reviewDecision(root, { id: input.id, expectedRevision }, {
-    async present() {},
-    async choose() { return { type: 'cancel' }; },
-  }, 'local-panel');
+  const result = await submitReviewedChoice(root, { ...binding, id: input.id, expectedRevision }, { type: 'cancel' }, 'local-panel');
   if (result.decision?.status !== 'cancelled') fail('PLAN_CHANGED', '提案没有取消，请重新查看');
   return {
     previewOnly: false,

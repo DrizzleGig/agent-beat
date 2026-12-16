@@ -1,10 +1,9 @@
 // Optional real DSH Web UI branch trial. It creates a temporary isolated DSH
-// home + web profile, installs this agent-beat checkout as a bundle, initializes
-// a committed project decision, starts a local mock Messages API, drives the
-// real Web UI to perform one guarded write (creating a DSH anchor), then types
-// `/agent-beat branch <id> confirm` into the real composer. The command runs
-// the core file revert and calls ctx.sessionController.fork. The click/typing
-// is automated (not a human); this verifies host/UI plumbing, not human intent.
+// project and browser profile and uses a local mock model. The default probe
+// exercises the digest-bound slash command. --workbench covers file rollback,
+// a custom choice, a reviewed child draft and a newly recorded output.
+// --discussion covers text detection, prompt anchoring and continuation.
+// Browser actions are automated. --capture writes only the test workbench.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
@@ -15,11 +14,16 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { reviewDecision } from '../src/core/requests.js';
-import { readDshAnchors } from '../src/hosts/dsh/anchors.js';
+import { previewDshBranch, readDshAnchors } from '../src/hosts/dsh/anchors.js';
 import { readDshBranches } from '../src/hosts/dsh/branches.js';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
-const PROMPT = 'agent-beat web branch probe: write report.txt through the write tool.';
+const discussion = process.argv.includes('--discussion');
+const reply = '我决定采用按订单去重的统计口径';
+const second = '我默认关闭公开访问';
+const answer = discussion ? '按用户汇总' : '使用版本三';
+const briefPrefix = '请从 agent-beat 的改选节点';
+const PROMPT = discussion ? 'agent-beat web branch probe: 建议一种订单统计方式' : 'agent-beat web branch probe: write report.txt through the write tool.';
 const WORKSPACE_TITLE = 'agent-beat-web-branch-test';
 const delay = ms => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
 
@@ -95,11 +99,12 @@ const toolEvents = [
 const finalEvents = [
   messageStart('msg_web_branch_2'),
   ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'DONE' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: discussion ? second + '。' + reply + '。' : 'DONE' } }],
   ['content_block_stop', { type: 'content_block_stop', index: 0 }],
   messageDelta('end_turn'), messageStop,
 ];
 
+const workbench = discussion || process.argv.includes('--workbench');
 const checks = {
   prerequisites: false,
   profileCreated: false,
@@ -108,10 +113,10 @@ const checks = {
   webUiRendered: false,
   modelReady: false,
   writeToolExposed: false,
-  fileWritten: false,
+  ...(discussion ? { textDetected: false, noImplicitCommit: false, secondChoice: false, ignored: false } : { fileWritten: false }),
   sessionAnchorRecorded: false,
-  commandPreviewOrConfirmTyped: false,
-  commandSubmitted: false,
+  ...workbench ? { workbenchLoaded: false, previewShown: false, customChoice: false } :
+    { commandPreviewOrConfirmTyped: false, commandSubmitted: false },
   decisionReverted: false,
   fileRestored: false,
   forkTransactionRecorded: false,
@@ -156,23 +161,25 @@ try {
   await mkdir(workspace, { recursive: true });
 
   await initLedger({ root: workspace });
-  await writeFile(join(workspace, 'contract.md'), '客户端需要 v2');
-  await writeFile(join(workspace, 'report.txt'), 'v1\n');
-  const planned = await planDecision(workspace, {
-    title: 'Web 分支验证', question: '把报告升级到 v2？', kind: 'api', paths: ['report.txt'],
-    evidence: [{ id: 'contract', kind: 'file', path: 'contract.md' }],
-    options: [
-      {
-        id: 'a', label: '升级到 v2', action: '写入报告', recommended: true, recommendationReason: '客户端需要 v2',
-        changes: [{ entity: 'report', key: 'version', from: 1, to: 2, evidenceId: 'contract' }],
-      },
-      { id: 'b', label: '保留 v1', action: '暂存', statusQuo: true, noChangeReason: '兼容旧客户端' },
-    ],
-  });
-  decisionId = planned.decision.id;
-  await reviewDecision(workspace, { id: decisionId }, {
-    present() {}, choose: () => ({ type: 'option', optionId: 'a' }),
-  });
+  if (!discussion) {
+    await writeFile(join(workspace, 'contract.md'), '客户端需要 v2');
+    await writeFile(join(workspace, 'report.txt'), 'v1\n');
+    const planned = await planDecision(workspace, {
+      title: 'Web 分支验证', question: '把报告升级到 v2？', kind: 'api', paths: ['report.txt'],
+      evidence: [{ id: 'contract', kind: 'file', path: 'contract.md' }],
+      options: [
+        {
+          id: 'a', label: '升级到 v2', action: '写入报告', recommended: true, recommendationReason: '客户端需要 v2',
+          changes: [{ entity: 'report', key: 'version', from: 1, to: 2, evidenceId: 'contract' }],
+        },
+        { id: 'b', label: '保留 v1', action: '暂存', statusQuo: true, noChangeReason: '兼容旧客户端' },
+      ],
+    });
+    decisionId = planned.decision.id;
+    await reviewDecision(workspace, { id: decisionId }, {
+      present() {}, choose: () => ({ type: 'option', optionId: 'a' }),
+    });
+  }
 
   const childEnv = {
     ...process.env,
@@ -249,7 +256,19 @@ try {
       if (text.includes('agent-beat web branch probe')) {
         messageRequests.push({ toolCount: names.length, hasWriteTool: names.includes('write'), hasToolResult });
       }
-      if (names.includes('write') && !hasToolResult && text.includes('agent-beat web branch probe')) {
+      if (text.includes(briefPrefix)) {
+        checks.choiceReceived = text.includes(answer);
+        if (!discussion && !text.includes('toolu_web_branch_replay')) {
+          const replay = structuredClone(toolEvents);
+          replay[1][1].content_block.id = 'toolu_web_branch_replay';
+          replay[2][1].delta.partial_json = JSON.stringify({ file_path: 'report.txt', content: 'v3\n' });
+          sse(res, replay);
+        } else {
+          const done = structuredClone(finalEvents);
+          done[2][1].delta.text = '新路线已执行 · ' + answer;
+          sse(res, done);
+        }
+      } else if (!discussion && names.includes('write') && !hasToolResult && text.includes('agent-beat web branch probe')) {
         sse(res, toolEvents);
       } else {
         sse(res, finalEvents);
@@ -385,6 +404,10 @@ try {
   };
   await send('Runtime.enable');
   await send('Page.enable');
+  const capture = process.argv.includes('--capture');
+  if (capture) await send('Emulation.setDeviceMetricsOverride', {
+    width: 1600, height: 1490, deviceScaleFactor: 1, mobile: false,
+  });
 
   let initialText = '';
   for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -438,37 +461,125 @@ try {
   if (!sent) throw new Error('composer send button was unavailable');
 
   let anchor = null;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
-    try {
-      const ledger = await readLedger(workspace);
-      const anchors = await readDshAnchors(workspace, { ledger });
-      if (anchors.anchors.length === 1) { anchor = anchors.anchors[0]; break; }
-    } catch {
-      // The adapter writes the anchor after the artifact record; poll until present.
+  if (discussion) {
+    for (let attempt = 0; attempt < 120 && !(await readText()).includes(reply); attempt++) await delay(150);
+    checks.noImplicitCommit = (await readLedger(workspace)).decisions.length === 0;
+  } else {
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      try {
+        const ledger = await readLedger(workspace);
+        const anchors = await readDshAnchors(workspace, { ledger });
+        if (anchors.anchors.length === 1) { anchor = anchors.anchors[0]; break; }
+      } catch {
+        // The adapter writes the anchor after the artifact record; poll until present.
+      }
+      await delay(150);
     }
-    await delay(150);
+    checks.fileWritten = (await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null)) === 'v2\n';
+    checks.sessionAnchorRecorded = Boolean(anchor) && anchor.decisionId === decisionId &&
+      anchor.tool === 'write' && anchor.eventType === 'tool/call';
+    if (!checks.sessionAnchorRecorded) {
+      pageDebug = { text: await readText().catch(() => ''), requests: messageRequests };
+      throw new Error('DSH web UI write did not produce a session anchor');
+    }
   }
   checks.writeToolExposed = messageRequests[0]?.hasWriteTool === true;
-  checks.fileWritten = (await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null)) === 'v2\n';
-  checks.sessionAnchorRecorded = Boolean(anchor) && anchor.decisionId === decisionId &&
-    anchor.tool === 'write' && anchor.eventType === 'tool/call';
-  if (!checks.sessionAnchorRecorded) {
-    pageDebug = { text: await readText().catch(() => ''), requests: messageRequests };
-    throw new Error('DSH web UI write did not produce a session anchor');
+
+  // A branch journal can be on disk while the web client is still waiting
+  // for the new snapshot. Poll the expected UI state, never replay a mutation.
+  async function waitForUI(label, expression) {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (await evaluate(expression)) return;
+      await delay(125);
+    }
+    pageText = await readText();
+    throw new Error('Page did not reach ' + label);
+  }
+  async function click(label) {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const pressed = await evaluate(`(() => {
+        const label = ${JSON.stringify(label)};
+        const element = [...document.querySelectorAll('button,[role=button],[title]')].find(el =>
+          !el.disabled && [el.getAttribute('title'), el.getAttribute('aria-label'), el.innerText?.split('\\n')[0]].includes(label));
+        if (element) element.click();
+        return Boolean(element);
+      })()`);
+      if (pressed) { await delay(450); return; }
+      await delay(150);
+    }
+    pageText = await readText();
+    throw new Error('Missing action ' + label);
+  }
+  async function input(label, text) {
+    await waitForUI(label, `!!document.querySelector('.ab-workbench [aria-label="' + ${JSON.stringify(label)} + '"]')`);
+    const ok = await evaluate(`(() => {
+      const field = document.querySelector('.ab-workbench [aria-label="' + ${JSON.stringify(label)} + '"]');
+      if (!field) return false;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field, ${JSON.stringify(text)});
+      field.dispatchEvent(new Event('input',{ bubbles: true }));
+      return true;
+    })()`);
+    if (!ok) { pageText = await readText(); throw new Error('Missing field ' + label); }
+    await delay(200);
   }
 
-  // Type the human command into the real composer. The command has an input
-  // descriptor, so the UI first turns it into a leading claim; a second Enter
-  // submits the arguments if the first only accepted the command token.
-  await clearComposer();
-  await send('Input.insertText', { text: `/agent-beat branch ${decisionId} confirm` });
-  await delay(250);
-  const commandDraft = await evaluate(`document.querySelector('[contenteditable="true"]')?.innerText ?? null`);
-  checks.commandPreviewOrConfirmTyped = Boolean(commandDraft && commandDraft.includes('agent-beat branch'));
-  await pressEnter();
-  await delay(400);
-  await pressEnter();
-  checks.commandSubmitted = true;
+  if (workbench) {
+    await click('打开右侧边栏');
+    await click('Agent Beat 决策树');
+    if (discussion) {
+      await waitForUI('two suggestions', `document.querySelector('.ab-workbench [aria-label="选择补录建议"]')?.options.length === 3`);
+      await evaluate(`(() => {
+        const list = document.querySelector('.ab-workbench [aria-label="选择补录建议"]');
+        if (!list || list.options.length !== 3) throw Error('Expected two suggestions and manual entry');
+        list.selectedIndex = 1;
+        list.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitForUI('selected quote', `document.querySelector('[aria-label="讨论原文"]')?.value === ${JSON.stringify(reply)}`);
+      checks.textDetected = (await evaluate(`document.querySelector('[aria-label="讨论原文"]')?.value`)) === reply;
+      await input('要决定什么', 'Web 分支验证 · 统计口径');
+      await input('现有选择', '按明细');
+      await input('另一种选择', '按订单');
+      await click('加入决策树，等待确认');
+      await waitForUI('captured decision', `document.querySelector('.ab-workbench')?.innerText.includes('已加入决策树')`);
+      const captured = await readLedger(workspace);
+      decisionId = captured.decisions[0]?.id;
+      anchor = (await readDshAnchors(workspace)).creationAnchors[0];
+      checks.sessionAnchorRecorded = Boolean(anchor && anchor.eventType === 'user/message' &&
+        Number.isSafeInteger(anchor.eventSeq) && captured.decisions[0].status === 'proposed');
+      await click('选择 change · 按订单');
+      await click('选择并确认');
+      await waitForUI('remaining quote', `document.querySelector('[aria-label="讨论原文"]')?.value === ${JSON.stringify(second)}`);
+      checks.secondChoice = (await evaluate(`document.querySelector('[aria-label="讨论原文"]')?.value`)) === second;
+      const beforeIgnore = await readLedger(workspace);
+      await click('忽略此条');
+      await waitForUI('dismissed suggestion', `document.querySelector('.ab-workbench')?.innerText.includes('已忽略此条建议')`);
+      checks.ignored = !(await evaluate(`!!document.querySelector('[aria-label="选择补录建议"]')`)) &&
+        (await readLedger(workspace)).integrity.ledgerHash === beforeIgnore.integrity.ledgerHash;
+    }
+    await click('查看附近公开对话');
+    await waitForUI('public context', `document.querySelector('.ab-workbench')?.innerText.includes(${JSON.stringify(PROMPT)})`);
+    const text = await evaluate(`document.querySelector('.ab-workbench')?.innerText`);
+    checks.workbenchLoaded = Boolean(text?.includes('Web 分支验证') && text?.includes('当时采用'));
+    checks.publicMessage = text?.includes(PROMPT) === true;
+    await click('查看改选影响');
+    await waitForUI('branch preview', `document.querySelector('.ab-workbench')?.innerText.includes('将撤回 1 个决定')`);
+    checks.previewShown = (await readText()).includes('将撤回 1 个决定');
+    await input('输入 revert ' + decisionId + ' 确认', 'revert ' + decisionId);
+    await click('确认回退并分叉对话');
+  } else {
+    // Type the human command into the real composer. The command has an input
+    // descriptor, so the UI first turns it into a leading claim; a second Enter
+    // submits the arguments if the first only accepted the command token.
+    await clearComposer();
+    await send('Input.insertText', { text: (await previewDshBranch(workspace, { id: decisionId })).applyInHost.command });
+    await delay(250);
+    const commandDraft = await evaluate(`document.querySelector('[contenteditable="true"]')?.innerText ?? null`);
+    checks.commandPreviewOrConfirmTyped = Boolean(commandDraft && commandDraft.includes('agent-beat branch'));
+    await pressEnter();
+    await delay(400);
+    await pressEnter();
+    checks.commandSubmitted = true;
+  }
 
   let ledger = null;
   let branch = null;
@@ -489,8 +600,11 @@ try {
   const transaction = ledger.transactions.find(item => item.decisionIds?.includes(decisionId));
   checks.decisionReverted = original?.status === 'superseded';
   checks.forkTransactionRecorded = transaction?.action === 'revert' &&
-    transaction?.confirmedBy === 'dsh-command' && original?.revertedBy === transaction?.id;
-  checks.fileRestored = (await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null)) === 'v1\n';
+    transaction?.confirmedBy === (workbench ? 'dsh-workbench' : 'dsh-command') && original?.revertedBy === transaction?.id;
+  if (discussion) {
+    delete checks.fileRestored;
+    checks.textOnly = ledger.artifacts.length === 0 && branch?.parentEventSeq === anchor?.eventSeq;
+  } else checks.fileRestored = (await readFile(join(workspace, 'report.txt'), 'utf8').catch(() => null)) === 'v1\n';
   checks.branchJournalForked = branch?.status === 'forked' && typeof branch.childSessionId === 'string';
   if (branch?.childSessionId) {
     checks.childSessionPersisted = await hasChildFile(testHome, branch.childSessionId);
@@ -504,6 +618,49 @@ try {
       }
       if (checks.childInWorkspace) break;
       await delay(100);
+    }
+  }
+  if (workbench && checks.branchJournalForked) {
+    const custom = `[...document.querySelectorAll('.ab-workbench summary')].find(s => s.innerText === '自定义我的选择')`;
+    await waitForUI('fork choice editor', `Boolean(${custom})`);
+    await evaluate(`${custom}.click()`);
+    await input('自定义原文', answer);
+    await input('目标值', discussion ? '按用户' : '3');
+    await click('保存自定义草稿');
+    await click('确认使用草稿');
+    await click('选择并确认');
+    await waitForUI('confirmed choice', `document.querySelector('.ab-workbench')?.innerText.includes('生成续接摘要')`);
+    if (capture && !discussion) {
+      const clip = await evaluate(`(() => {
+        const node = document.querySelector('.ab-workbench');
+        node.scrollTop = 0;
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height: Math.min(height, node.scrollHeight), scale: 1 };
+      })()`);
+      const shot = await send('Page.captureScreenshot', { format: 'png', clip });
+      await writeFile(join(REPO, 'docs', 'phase-10-workbench.png'), Buffer.from(shot.data, 'base64'));
+    }
+    await click('生成续接摘要');
+    await waitForUI('new brief', `!!document.querySelector('[aria-label="续接摘要"]')`);
+    checks.resumeShown = (await evaluate(`document.querySelector('[aria-label="续接摘要"]')?.value`))?.includes(answer) === true;
+    const fork = (await readLedger(workspace)).decisions.find(d => d.id === transaction.forkId);
+    checks.customChoice = fork?.chosen?.customText === answer && fork.chosen.changes[0].to === (discussion ? '按用户' : 3);
+    await click('打开子会话并填入摘要');
+    for (let i = 0; i < 60; i++) {
+      const draft = await evaluate(`document.querySelector('[contenteditable="true"]')?.innerText`);
+      if (draft?.includes(briefPrefix) && draft.includes(answer)) { checks.childDraft = true; break; }
+      await delay(100);
+    }
+    if (!checks.childDraft) { pageText = await readText(); throw new Error('Child composer did not receive the reviewed brief'); }
+    checks.notSentAutomatically = checks.choiceReceived === undefined;
+    // The browser driver acts as the user in this disposable mock-only project.
+    await click('发送消息');
+    for (let i = 0; i < 100 && !(await readText()).includes('新路线已执行'); i++) await delay(100);
+    checks.childResponded = Boolean(checks.choiceReceived && (await readText()).includes('新路线已执行'));
+    if (!discussion) {
+      const updated = await readLedger(workspace);
+      checks.forkOutput = (await readFile(join(workspace, 'report.txt'), 'utf8')) === 'v3\n' &&
+        updated.artifacts.some(a => a.decisionId === fork.id && a.status === 'recorded');
     }
   }
   pageText = await readText().catch(() => pageText);

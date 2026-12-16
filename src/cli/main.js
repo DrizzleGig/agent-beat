@@ -107,7 +107,7 @@ Commands:
              ambiguous conversation-pending record after verifying the child
              Use --abandon --id <rollbackId> only for prepared/failed records
              with no committed file revert, to allow a fresh attempt
-  migrate    Preview an agent-beat v1/v2 upgrade. To apply, add --apply,
+  migrate    Preview an agent-beat v1/v2/v3 upgrade. To apply, add --apply,
              --expected-revision <n> and --expected-hash <sha256>
   list       List decisions
   gate       Check whether a write is allowed (exit 2 when denied)
@@ -143,7 +143,8 @@ Examples:
 function printStatus(status) {
   if (status.migrationRequired) emit('旧格式的 agent-beat 账本只读。运行 migrate 预览升级。');
   emit(`项目：${status.project.name}（${status.root}）`);
-  emit(status.auto ? `自动选择 ${status.auto.id} · 剩余 ${status.auto.remaining} 次 · 到期 ${status.auto.expiresAt}` : '自动选择未启用');
+  if (status.participation) emit('参与方式 ' + status.participation.label);
+  emit(status.auto && status.participation?.mode === 'every' ? '保留授权，逐项确认期间暂停自动选择' : status.auto ? `自动选择 ${status.auto.id} · 剩余 ${status.auto.remaining} 次 · 到期 ${status.auto.expiresAt}` : '自动选择未启用');
   emit(`领域：${status.project.domain}  账本 revision：${status.revision}  策略：${status.policy}`);
   emit(`决策：${status.counts.decisions} 条，待拍板 ${status.counts.pending}，已拍板 ${status.counts.committed}`);
   emit(`事实：${status.counts.facts} 条，未完成义务：${status.counts.obligations} 条`);

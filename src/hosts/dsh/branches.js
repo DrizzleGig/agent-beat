@@ -52,15 +52,20 @@ function nullableText(value, field, max = 300) {
 
 function validateBranch(value, ledger) {
   if (!isPlainObject(value)) corrupt('branch 必须是对象');
-  if (Object.keys(value).some(key => !BRANCH_KEYS.includes(key)) ||
+  if (Object.keys(value).some(key => !BRANCH_KEYS.includes(key) && key !== 'promptHash') ||
       BRANCH_KEYS.some(key => !Object.hasOwn(value, key))) corrupt('branch 字段集合非法');
   text(value.id, 'id', 80);
   text(value.decisionId, 'decisionId', 80);
   text(value.forkDecisionId, 'forkDecisionId', 80);
   text(value.parentSessionId, 'parentSessionId', 300);
   if (!Number.isSafeInteger(value.parentEventSeq) || value.parentEventSeq < 0) corrupt('parentEventSeq 非法');
-  text(value.tool, 'tool', 100);
-  text(value.callId, 'callId', 300);
+  if (Object.hasOwn(value, 'promptHash')) {
+    if (value.tool !== null || value.callId !== null || value.artifactId !== null ||
+        typeof value.promptHash !== 'string' || !/^[a-f0-9]{64}$/.test(value.promptHash)) corrupt('用户消息锚点非法');
+  } else {
+    text(value.tool, 'tool', 100);
+    text(value.callId, 'callId', 300);
+  }
   nullableText(value.artifactId, 'artifactId', 200);
   if (typeof value.planHash !== 'string' || !/^[0-9a-f]{64}$/.test(value.planHash)) corrupt('planHash 非法');
   if (!Number.isSafeInteger(value.baseRevision) || value.baseRevision < 0) corrupt('baseRevision 非法');
@@ -139,7 +144,7 @@ function validateBeginInput(input) {
     'id', 'status', 'transactionId', 'childSessionId', 'childInheritedEventCount', 'errorCode',
     'createdAt', 'updatedAt',
   ].includes(key)));
-  if (Object.keys(input).some(key => !allowed.has(key))) fail('INVALID_INPUT', 'DSH 分支输入字段非法');
+  if (Object.keys(input).some(key => !allowed.has(key) && key !== 'promptHash')) fail('INVALID_INPUT', 'DSH 分支输入字段非法');
   for (const key of allowed) {
     if (!Object.hasOwn(input, key)) fail('INVALID_INPUT', `DSH 分支缺少 ${key}`);
   }
@@ -196,7 +201,7 @@ export async function beginDshBranch(root, fields) {
  * Compare-and-set one journal transition. Returns { updated: false, branch }
  * when another operation already moved the entry; callers must re-read it.
  */
-export async function transitionDshBranch(root, id, { from, to, patch = {} } = {}) {
+export async function transitionDshBranch(root, id, { from, to, patch = {}, expectedUpdatedAt } = {}) {
   if (typeof id !== 'string' || !id) fail('INVALID_INPUT', 'DSH 分支 id 必填');
   if (!DSH_BRANCH_STATUSES.includes(to)) fail('INVALID_INPUT', 'DSH 分支目标状态非法');
   const allowedPatch = new Set([
@@ -213,7 +218,8 @@ export async function transitionDshBranch(root, id, { from, to, patch = {} } = {
     const index = data.branches.findIndex(item => item.id === id);
     if (index < 0) fail('DSH_BRANCH_NOT_FOUND', '没有找到 DSH 分支操作');
     const current = data.branches[index];
-    if (Array.isArray(from) ? !from.includes(current.status) : current.status !== from) {
+    if ((expectedUpdatedAt !== undefined && expectedUpdatedAt !== current.updatedAt) ||
+        (Array.isArray(from) ? !from.includes(current.status) : current.status !== from)) {
       return { updated: false, branch: { ...current } };
     }
     const now = nowIso();

@@ -1,11 +1,11 @@
-// Current ledger and read compatibility for agent-beat v1/v2.
+// Current ledger and read compatibility for agent-beat v1/v2/v3.
 // Pure Node, no host imports, no I/O.
 import { createHash } from 'node:crypto';
 import { AgentBeatError, fail } from './errors.js';
 import { nowIso } from './ids.js';
-import { LOCAL_CONFIRMERS, validateTimeline } from './timeline.js';
+import { DECISION_CONFIRMERS, LOCAL_CONFIRMERS, validateTimeline } from './timeline.js';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const DECISION_STATUS = Object.freeze({
   PROPOSED: 'proposed',
@@ -312,7 +312,7 @@ export function emptyLedger({ name, root, domain = 'code', now = nowIso() } = {}
       allowFreeText: true,
       failOpen: true,
     },
-    participation: { modeByScope: {} },
+    participation: { modeByScope: { default: 'auto' } },
     scopes: [{ id: 'default', title: 'Default', status: 'active', createdAt: now }],
     decisions: [],
     facts: [],
@@ -417,7 +417,7 @@ export function validateLedger(data, { verifyHash = true } = {}) {
 
 function checkLedger(data, verifyHash) {
   if (!isPlainObject(data)) fail('LEDGER_CORRUPT', 'ledger 必须是对象');
-  if (![1, 2, SCHEMA_VERSION].includes(data.schemaVersion)) {
+  if (![1, 2, 3, SCHEMA_VERSION].includes(data.schemaVersion)) {
     fail('LEDGER_CORRUPT', `不支持的 schemaVersion：${data.schemaVersion}（当前 ${SCHEMA_VERSION}）`);
   }
   if (!Number.isSafeInteger(data.revision) || data.revision < 0) fail('LEDGER_CORRUPT', 'revision 必须是非负整数');
@@ -433,9 +433,15 @@ function checkLedger(data, verifyHash) {
   assertArray(data.scopes, 'scopes');
   if (data.scopes.length === 0) fail('LEDGER_CORRUPT', 'scopes 不能为空');
   const scopes = assertUniqueIds(data.scopes, 'scopes');
-  if (data.participation !== undefined) {
+  if (data.schemaVersion >= 4 || data.participation !== undefined) {
     if (!isPlainObject(data.participation) || !isPlainObject(data.participation.modeByScope)) {
       fail('LEDGER_CORRUPT', 'participation.modeByScope 必须是对象');
+    }
+    if (data.schemaVersion >= 4) {
+      requireRecord(data.scopes.every(s => Object.hasOwn(data.participation.modeByScope, s.id)), '缺少范围参与方式');
+      const { updatedAt } = data.participation;
+      requireRecord(updatedAt === undefined || (typeof updatedAt === 'string' && Number.isFinite(Date.parse(updatedAt))),
+        '参与方式更新时间非法');
     }
     for (const [scopeId, mode] of Object.entries(data.participation.modeByScope)) {
       requireRecord(scopes.has(scopeId) && PARTICIPATION_MODES.includes(mode), '参与模式配置非法');
@@ -509,7 +515,7 @@ export function recommendedOptionId(options) {
 export function cardHash(projectId, context, decision) {
   const { id, scopeId, title, question, kind, risk, action, options, evidence, draft } = decision;
   const payload = { projectId, context, id, scopeId, title, question, kind, risk, action, options, evidence, draft,
-    paths: decision.paths, dependsOn: decision.dependsOn, forkedFrom: decision.forkedFrom };
+    paths: decision.paths, dependsOn: decision.dependsOn, forkedFrom: decision.forkedFrom, routing: decision.routing };
   return createHash('sha256').update(stableStringify(payload)).digest('hex');
 }
 
@@ -549,6 +555,16 @@ function validateHistory(ledger, decisions) {
       requireRecord(!open.has(decision.scopeId), `范围 ${decision.scopeId} 有多个未决问题`);
       open.add(decision.scopeId);
     }
+    const route = decision.routing;
+    if (route !== undefined) {
+      requireRecord(isPlainObject(route) && PARTICIPATION_MODES.includes(route.mode) &&
+        typeof route.reason === 'string' && /^[A-Z_]{1,80}$/.test(route.reason) &&
+        (['critical', 'material', 'routine'].includes(route.level) || route.reason === 'FORK'),
+      '决策交接记录非法');
+      if (decision.resolvedBy === 'policy') requireRecord(route.reason === 'DELEGATED' &&
+        route.mode !== 'every' && (route.mode !== 'critical' || route.level === 'routine'),
+      '参与方式不允许自动选择');
+    }
     const request = requests.get(decision.requestId);
     if (decision.requestId != null) {
       requireRecord(request?.decisionId === decision.id, `决策 ${decision.id} 与请求不匹配`);
@@ -558,7 +574,7 @@ function validateHistory(ledger, decisions) {
     if (decision.draft != null) {
       const { origin, optionId, customText, changes, changesOrigin } = decision.draft;
       requireRecord(['author', 'model-relayed'].includes(origin) && Array.isArray(changes), '草稿格式错误');
-      requireRecord(changes.length ? changesOrigin === 'model-relayed' : changesOrigin === null,
+      requireRecord(changes.length ? (changesOrigin === 'model-relayed' || (changesOrigin === 'author' && origin === 'author')) : changesOrigin === null,
         '草稿差分来源错误');
       if (optionId !== null) {
         requireRecord(decision.options.some(o => o.id === optionId) && customText === null && !changes.length,
@@ -569,12 +585,12 @@ function validateHistory(ledger, decisions) {
       }
     }
     if (decision.status === 'answered') requireRecord(decision.draft != null, '缺少待确认的原文');
-    if (decision.status === 'committed') {
-      if (request.status === 'legacy') {
+    if (decision.status === 'committed' || (decision.status === 'superseded' && !decision.importedVersion)) {
+      if (request?.status === 'legacy') {
         requireRecord(decision.resolvedBy === 'legacy', '历史记录不能作为人工回执');
       } else {
-        const resolver = request.origin === 'policy' ? 'policy' : 'human';
-        requireRecord(request.status === 'consumed' && decision.resolvedBy === resolver, '缺少对应的已消费回执');
+        const resolver = request?.origin === 'policy' ? 'policy' : 'human';
+        requireRecord(request?.status === 'consumed' && decision.resolvedBy === resolver, '缺少对应的已消费回执');
       }
     } else if (decision.status !== 'superseded') {
       requireRecord(decision.chosen === null && decision.resolvedBy === null, '未提交的决策不能有最终选择');
@@ -620,7 +636,7 @@ function validateHistory(ledger, decisions) {
           d.paths.map(fileKey).sort().join('\0') === grant.paths.map(fileKey).sort().join('\0') &&
           option.changes.every(c => c.entity === grant.entity && c.key === grant.key), '自动选择与授权范围不一致');
       } else {
-        requireRecord(Number.isFinite(Date.parse(request.displayedAt)) && LOCAL_CONFIRMERS.includes(request.confirmedBy) &&
+        requireRecord(Number.isFinite(Date.parse(request.displayedAt)) && DECISION_CONFIRMERS.includes(request.confirmedBy) &&
           request.origin === (request.usedDraft ? d.draft?.origin : 'author'), '人工回执来源不一致');
       }
       const answer = option?.id ?? d.draft?.customText;

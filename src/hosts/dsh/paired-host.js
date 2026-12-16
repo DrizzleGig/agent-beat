@@ -6,9 +6,9 @@ import { readLedger } from '../../core/ledger.js';
 import { previewDshBranch } from './anchors.js';
 import { adoptDshBranch, executeDshBranch } from './branch-action.js';
 
-export async function executePairedRollbackDsh(ctx, { root, decisionId, agent } = {}) {
+export async function executePairedRollbackDsh(ctx, { root, decisionId, agent, confirmation } = {}) {
   const preview = await previewDshBranch(root, { id: decisionId });
-  const result = await executeDshBranch(ctx, { root, decisionId, agent });
+  const result = await executeDshBranch(ctx, { root, decisionId, agent, confirmation });
   const ledger = await readLedger(root);
   return {
     ok: true, host: 'dsh', previewOnly: false, applied: true, fileApplied: true,

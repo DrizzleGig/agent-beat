@@ -52,6 +52,7 @@ const evidenceBase = {
 };
 
 const evidence = z.discriminatedUnion('kind', [
+  z.strictObject({ id: idText, kind: z.literal('statement'), quote: z.string().min(1).max(500) }),
   z.strictObject({ ...evidenceBase, kind: z.literal('file') }),
   z.strictObject({ ...evidenceBase, kind: z.literal('command'), command: z.literal('node-check') }),
   z.strictObject({

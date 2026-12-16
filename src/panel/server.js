@@ -16,7 +16,7 @@ import { panelDecisionApply } from './decide.js';
 import { panelRevertApply, panelRevertPreview } from './preview.js';
 import { panelStateFromLedger } from './state.js';
 import {
-  panelAutoGrant, panelAutoRevoke, panelDecisionCancel, panelDecisionCreate, panelDecisionCustom,
+  panelParticipation, panelAutoGrant, panelAutoRevoke, panelDecisionCancel, panelDecisionCreate, panelDecisionCustom,
 } from './writes.js';
 
 const HOST = '127.0.0.1';
@@ -343,7 +343,7 @@ export async function startPanel({
         throw error;
       }
       try {
-        const result = await panelDecisionApply(binding.root, input);
+        const result = await panelDecisionApply(binding.root, input, { expectedHash: current.integrity.ledgerHash });
         sendJson(req, res, 200, { ok: true, ...result });
       } catch (error) {
         if (error instanceof AgentBeatError) {
@@ -356,7 +356,7 @@ export async function startPanel({
     }
     if (pathname === '/api/decision-create' || pathname === '/api/decision-custom' ||
         pathname === '/api/decision-cancel' || pathname === '/api/auto-grant' ||
-        pathname === '/api/auto-revoke') {
+        pathname === '/api/auto-revoke' || pathname === '/api/participation') {
       requireSession(req, res, auth);
       const limits = {
         '/api/decision-create': 65536,
@@ -364,6 +364,7 @@ export async function startPanel({
         '/api/decision-cancel': 4096,
         '/api/auto-grant': 16384,
         '/api/auto-revoke': 4096,
+        '/api/participation': 4096,
       };
       const input = await readJsonObject(req, limits[pathname]);
       let current;
@@ -378,12 +379,14 @@ export async function startPanel({
       }
       try {
         let result;
-        if (pathname === '/api/decision-create') {
+        if (pathname === '/api/participation') {
+          result = await panelParticipation(binding.root, input, { scopeId, expectedHash: current.integrity.ledgerHash });
+        } else if (pathname === '/api/decision-create') {
           result = await panelDecisionCreate(binding.root, input, { scopeId });
         } else if (pathname === '/api/decision-custom') {
-          result = await panelDecisionCustom(binding.root, input);
+          result = await panelDecisionCustom(binding.root, input, { expectedHash: current.integrity.ledgerHash });
         } else if (pathname === '/api/decision-cancel') {
-          result = await panelDecisionCancel(binding.root, input);
+          result = await panelDecisionCancel(binding.root, input, { expectedHash: current.integrity.ledgerHash });
         } else if (pathname === '/api/auto-grant') {
           result = await panelAutoGrant(binding.root, input, { scopeId });
         } else {

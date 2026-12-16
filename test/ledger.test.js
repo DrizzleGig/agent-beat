@@ -166,7 +166,7 @@ test('a baseline v1 ledger survives a read and its first version-checked change'
   const migration = await migrateLedger(root, { apply: true, expectedRevision: 3, expectedHash: preview.hash });
   assert.equal(migration.revision, 4);
   const ledger = await readLedger(root);
-  assert.equal(ledger.schemaVersion, 3);
+  assert.equal(ledger.schemaVersion, 4);
   assert.equal(ledger.project.id, old.project.id);
   assert.deepEqual(ledger.audit.slice(0, old.audit.length), old.audit);
   assert.deepEqual(ledger.requests[0], { ...old.requests[0], status: 'legacy', confirmedBy: null });

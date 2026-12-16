@@ -5,7 +5,7 @@ export * from './policy.js';
 export {
   PARTICIPATION_LABELS, PARTICIPATION_DESCRIPTIONS, DECISION_POINT_LABELS,
   getParticipationMode, participationView, modeRequiresUser, classifyDecisionPoint,
-  handoffView, setParticipationMode,
+  handoffView,
 } from './decision-points.js';
 export { initLedger, readLedger, ledgerDir, ledgerPath, backupPath, migrateLedger } from './ledger.js';
 export * from './lock.js';

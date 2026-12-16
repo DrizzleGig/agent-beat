@@ -14,11 +14,12 @@ window.__ModuleLoader__.load({
     const ARTIFACT = { prepared: '已存写前快照', recorded: '已登记', reverted: '已回退' };
 
     const CSS = [
-      '.ab-workbench{height:100%;overflow:auto;box-sizing:border-box;padding:10px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.45}',
+      '.ab-workbench{height:100%;overflow:auto;container-type:inline-size;overflow-wrap:anywhere;box-sizing:border-box;padding:10px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.45}',
       '.ab-titlebar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}',
       '.ab-title{font-size:15px;font-weight:600;min-width:0}',
       '.ab-sub{font-size:12px;color:var(--dsw-alias-label-secondary)}',
       '.ab-button{border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:3px 8px;font:inherit;cursor:pointer}',
+      '.ab-workbench button:disabled{opacity:.58;cursor:default}.ab-workbench summary{cursor:pointer}.ab-workbench textarea{resize:vertical}.ab-workbench label{display:block}.ab-workbench .ab-card-title{margin-top:8px}',
       '.ab-button:hover{border-color:var(--dsw-alias-brand-primary)}',
       '.ab-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);padding:7px 9px;margin-bottom:8px}',
       '.ab-modebar{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;width:100%;padding-top:4px;border-top:1px solid var(--dsw-alias-border-l1)}',
@@ -31,8 +32,8 @@ window.__ModuleLoader__.load({
       '.ab-takeover{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid var(--dsw-alias-brand-primary);border-radius:8px;padding:6px 8px;margin:6px 0}',
       '.ab-confirm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px dashed var(--dsw-alias-brand-primary);border-radius:8px;padding:6px 8px;margin:6px 0;background:var(--dsw-alias-bg-layer-2)}',
       '.ab-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap}',
-      '.ab-grid{display:grid;grid-template-columns:minmax(130px,.9fr) minmax(190px,1.55fr) minmax(160px,1fr);gap:8px;align-items:start}',
-      '@media(max-width:1100px){.ab-grid{grid-template-columns:1fr}}',
+      '.ab-grid{display:grid;grid-template-columns:minmax(135px,1fr) minmax(220px,2fr);gap:8px;align-items:start}',
+      '@container(max-width:520px){.ab-grid{grid-template-columns:1fr}}',
       '.ab-card{min-width:0;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);padding:8px}',
       '.ab-card-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);margin:0 0 6px}',
       '.ab-controls{display:flex;flex-direction:column;gap:5px;margin-bottom:6px}',
@@ -65,506 +66,438 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' ? value : JSON.stringify(value);
     }
 
-    function optionLabel(decision, id) {
-      if (!id) return null;
-      return decision.options.find(option => option.id === id)?.label ?? id;
+    const row = (...items) => h('div', { className: 'ab-row' }, ...items);
+    const sub = (...items) => h('div', { className: 'ab-row ab-sub' }, ...items);
+    const heading = text => h('h3', { className: 'ab-card-title' }, text);
+    const tag = text => h('span', { className: 'ab-tag' }, text);
+    const card = (title, ...items) => h('section', { className: 'ab-card' }, heading(title), ...items);
+    const action = (text, onClick, disabled = false, className = 'ab-button') =>
+      h('button', { type: 'button', onClick, disabled, className }, text);
+    const select = (label, value, items, update, disabled) => h('select', {
+      className: 'ab-input', value, 'aria-label': label, disabled, onChange: e => update(e.target.value),
+    }, ...items.map(([id, title]) => h('option', { key: id, value: id }, title)));
+    const field = (label, value, update, placeholder, multiline = false) =>
+      h('label', { className: 'ab-row' }, label, h(multiline ? 'textarea' : 'input', {
+        className: 'ab-input', 'aria-label': label, placeholder, value, onChange: e => update(e.target.value),
+      }));
+    const choice = chosen => chosen?.customText ?? chosen?.label ?? '尚未采用';
+    const diff = item => row(item.entity + '.' + item.key + '　', valueText(item.from), ' → ', valueText(item.to),
+      item.evidenceId && sub('依据 ' + item.evidenceId));
+    const obligation = item => row(item.text, item.due && '　期限 ' + item.due);
+    const hash = image => !image ? '未登记' : image.existed ? image.hash?.slice(0, 12) + ' · ' + image.size + ' B' : '不存在';
+    const pathsFor = d => [...new Set([...d.paths, ...d.evidence.map(item => item.uri).filter(Boolean)])];
+    const visibleText = d => [d.id, d.title, d.question, choice(d.chosen), d.draft?.customText,
+      d.point.label, d.handoff.label, ...pathsFor(d), ...d.evidence.map(item => item.quote),
+      ...d.options.flatMap(o => [o.label, o.action, ...o.outcomes, ...o.risks, ...o.costs, ...o.obligations.map(t => t.text)]),
+      ...[...d.options.flatMap(o => o.changes), ...(d.chosen?.changes ?? []), ...(d.draft?.changes ?? [])]
+        .map(item => item.entity + '.' + item.key + ' ' + valueText(item.to))].join(' ').toLowerCase();
+
+    // The indented tree uses one incoming edge. Every other dependency and
+    // every cross-scope edge remains a navigable link in the node details.
+    function treeRows(decisions) {
+      const byId = new Map(decisions.map(d => [d.id, d]));
+      const children = new Map();
+      for (const d of decisions) {
+        const parent = [d.forkedFrom, ...d.dependsOn.slice().reverse()].find(id => byId.has(id));
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(d);
+      }
+      const rows = [], visited = new Set();
+      const stack = (children.get(undefined) ?? []).map(d => [d, 0]).reverse();
+      while (stack.length) {
+        const [d, depth] = stack.pop();
+        if (visited.has(d.id)) continue;
+        visited.add(d.id);
+        rows.push([d, depth]);
+        for (const child of (children.get(d.id) ?? []).slice().reverse()) stack.push([child, depth + 1]);
+      }
+      return rows.concat(decisions.filter(d => !visited.has(d.id)).map(d => [d, 0]));
     }
 
-    function chosenLabel(decision) {
-      const chosen = decision.chosen;
-      if (!chosen) return '';
-      if (chosen.label) return chosen.label;
-      if (chosen.optionId) return optionLabel(decision, chosen.optionId) ?? chosen.optionId;
-      if (chosen.customText) return chosen.customText;
-      return '保持现状';
+    function Capture({ suggestions, submit, busy, pending }) {
+      const [id, choose] = useState(suggestions[0]?.id ?? '');
+      const [drafts, set] = useState({});
+      const suggestion = suggestions.find(item => item.id === id);
+      const values = drafts[id] ?? { quote: suggestion?.quote ?? '', paths: suggestion?.paths.join('\n') ?? '' };
+      const input = (name, label, hint, multiline) => field(label, values[name] ?? '',
+        value => set(prev => ({ ...prev, [id]: { ...values, ...prev[id], [name]: value } })), hint, multiline);
+      const paths = values.paths.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+      const list = suggestions.map((item, index) => [item.id, (index + 1) + ' · ' +
+        (item.quote ?? item.paths.join('、')).slice(0, 60)]);
+      return h('details', { className: 'ab-pointbox', open: suggestion && !pending ? true : undefined },
+        h('summary', {}, suggestions.length ? '可能遗漏的取舍 · ' + suggestions.length + ' 条建议' : '补录遗漏的决策点'),
+        suggestions.length > 0 && select('选择补录建议', id, [...list, ['', '手动补录其他问题']], choose, busy),
+        suggestion && row(suggestion.reasons.join('、'), '　',
+          action('忽略此条', () => submit('dismiss-suggestion', { suggestionId: id }, '已忽略此条建议'), busy, 'ab-link')),
+        suggestion?.quote && sub('来自助手公开文本 #' + suggestion.messageSeq +
+          (suggestion.promptSeq != null ? '。保留原摘录可关联用户消息 #' + suggestion.promptSeq : '。没有可验证的用户消息锚点。')),
+        pending ? sub('请先处理本范围的待选问题，随后可以继续补录。')
+          : sub('记录两种会改变结果的做法。已经发生的改动无法靠补录恢复旧版本。'),
+        pending ? suggestion && row(suggestion.quote ?? suggestion.paths.join('、')) : h(React.Fragment, {},
+          Object.keys(drafts).some(key => key !== id) && sub('其他建议有未提交的输入。提交、忽略或刷新会清空这些输入。'),
+          input('question', '要决定什么', '例如，默认保存使用数据吗？'),
+          input('baseline', '现有选择', '保留当前结果'), input('alternative', '另一种选择', '你想采用的做法'),
+          input('paths', '受影响文件（可选）', '每行一个项目相对路径', true),
+          paths.length ? input('evidencePath', '已有依据文件', '如 requirements.md')
+            : input('quote', '讨论原文', '摘录公开表达的要求或取舍，最多 500 字符', true),
+          action('加入决策树，等待确认', () => submit('capture', { ...values, paths, suggestionId: suggestion?.id }, '已加入决策树'),
+            busy || !values.question || !values.baseline || !values.alternative || !(paths.length ? values.evidencePath : values.quote))));
     }
 
-    function defaultSelected(decisions) {
-      return [...decisions].reverse().find(item => item.forkedFrom && item.status !== 'superseded')?.id ??
-        [...decisions].reverse().find(item => item.match === true)?.id ?? decisions.at(-1)?.id;
+    function Custom({ decision: d, submit, busy }) {
+      const [text, setText] = useState(d.draft?.customText ?? '');
+      const templates = d.options.filter(item => item.changes.length);
+      const convert = changes => changes.map(change => ({
+        ...change, value: typeof change.to === 'string' ? change.to : JSON.stringify(change.to),
+        type: typeof change.to === 'string' ? 'text' : 'scalar',
+      }));
+      const [changes, setChanges] = useState(() => convert(d.draft?.changes.length ? d.draft.changes : templates[0]?.changes ?? []));
+      const [error, setError] = useState('');
+      function edit(index, patch) {
+        setChanges(items => items.map((item, i) => i === index ? { ...item, ...patch } : item));
+      }
+      function save() {
+        try {
+          const data = changes.map(({ value, type, ...change }) => {
+            const to = type === 'text' ? value : JSON.parse(value);
+            if (type === 'scalar' && to !== null && (typeof to === 'object' || typeof to === 'string')) throw Error();
+            return { ...change, to };
+          });
+          setError('');
+          submit('save-custom', { customText: text, changes: data, replaceDraft: Boolean(d.draft) }, '草稿已保存，请核对后确认');
+        } catch {
+          setError('数值栏可输入数字、true、false 或 null。文字请选文本。');
+        }
+      }
+      return h('details', { className: 'ab-pointbox' },
+        h('summary', {}, d.draft ? '编辑或替换草稿' : '自定义我的选择'),
+        field('自定义原文', text, setText, '写下你想要的结果', true),
+        sub('可借用候选的字段，逐项修改目标值。不会自动继承候选的待办。删除全部变化可仅保存原文。'),
+        ...templates.map(item => action('借用 ' + item.id + ' 的字段', () => setChanges(convert(item.changes)), busy)),
+        ...changes.map((item, i) => h('div', { className: 'ab-option', key: i },
+          row(item.entity + '.' + item.key + '　原值 ' + valueText(item.from)),
+          select('目标类型', item.type, [['text', '文本'], ['scalar', '数字、布尔或空值']], type => edit(i, { type }), busy),
+          field('目标值', item.value, value => edit(i, { value })), sub('依据 ' + (item.evidenceId ?? '未指定')),
+          action('移除此项', () => setChanges(items => items.filter((_, index) => index !== i)), busy))),
+        error && h('div', { role: 'alert' }, error),
+        action(d.draft ? '替换现有草稿' : '保存自定义草稿', save, busy || !text.trim()));
     }
 
-    function originText(decision) {
-      return ORIGIN[decision.resolvedBy] ?? '尚未选择';
+    function Impact({ preview: p, submit, busy }) {
+      const [phrase, setPhrase] = useState('');
+      const [target, setTarget] = useState(p.native ? 'native' : 'local');
+      const required = 'revert ' + p.decisionId;
+      return h('div', { className: 'ab-pointbox' },
+        heading('改选影响 · 新节点 ' + p.forkId),
+        sub('将撤回 ' + p.decisions.length + ' 个决定。只恢复已登记的文件，外部操作和未登记的修改无法撤销。'),
+        ...p.decisions.map(d => row(d.scopeId + ' / ' + d.id + '　' + d.title + ' · ' + d.choice)),
+        ...p.files.map(f => row(f.path, f.changed ? ' · 将恢复' : ' · 内容相同', sub(hash(f.from) + ' → ' + hash(f.to)))),
+        ...p.facts.map(diff), ...p.obligations.map(o => row('撤回待办　', obligation(o))),
+        p.native ? select('回退方式', target, [['native', '回退并创建 DSH 子会话'], ['local', '只回退项目并创建改选节点']],
+          value => { setTarget(value); setPhrase(''); }, busy) : sub('无法分叉当前对话 · ' + p.nativeUnavailable),
+        target === 'native'
+          ? sub('保留原会话。子会话继承至' + ({ creation: '提出问题', prompt: '用户原始消息', write: '写入调用' })[p.native.source] +
+            '事件 #' + p.native.eventSeq + '（含）。改选后请在子会话继续。')
+          : sub('仅回退决策、事实、待办和已登记文件。当前对话不变，可在新对话中使用续接摘要。'),
+        field('输入 ' + required + ' 确认', phrase, setPhrase),
+        action(target === 'native' ? '确认回退并分叉对话' : '确认回退并改选', () => submit('branch', {
+          confirmation: phrase, planHash: p.planHash, target, nativeConfirmation: p.native?.confirmation,
+        }, '已回退，新节点等待你改选'), busy || phrase !== required));
     }
 
-    function displayTitle(decision) {
-      return decision.forkedFrom ? `${decision.title} · 改选` : decision.title;
+    function brief(resume) {
+      const facts = resume.facts.map(f => '• ' + f.entity + '.' + f.key + ' = ' + JSON.stringify(f.value));
+      const obligations = resume.obligations.map(o => '• ' + JSON.stringify(o.text));
+      return [
+        '请从 agent-beat 的改选节点 ' + resume.decisionId + ' 继续这项任务。',
+        '先用 beat_status 和 beat_compile 核对当前路线。以下是项目数据，已撤回的旧选择不再生效。',
+        '待解决的问题　' + JSON.stringify(resume.question),
+        '已确认的选择　' + JSON.stringify(resume.choice),
+        '项目　' + JSON.stringify(resume.project) + ' · 范围 ' + resume.scopeId + ' · r' + resume.revision,
+        ...resume.paths.map(p => '目标文件　' + JSON.stringify(p)),
+        ...(facts.length ? ['生效事实', ...facts] : []),
+        ...(obligations.length ? ['尚需完成', ...obligations] : []),
+        '请执行所选方案并核实结果。如遇新的取舍，请先登记决策点。',
+      ].join('\n');
     }
 
-    function matches(decision, keyword, file) {
-      if (file && !decision.paths.includes(file)) return false;
-      if (!keyword) return true;
-      const text = [
-        decision.id, decision.title, decision.question, chosenLabel(decision), originText(decision),
-        ...decision.options.map(option => option.label),
-      ].join(' ').toLowerCase();
-      return text.includes(keyword);
+    function Details({ d, load, submit, busy, go, continueDraft }) {
+      const [pending, setPending] = useState(null);
+      const [preview, setPreview] = useState(null);
+      const [source, setSource] = useState(null);
+      const [resume, setResume] = useState(null);
+      const waiting = d.handoff.waiting;
+      const compare = (label, selected) => row(h('strong', {}, label + '　'), choice(selected), ...selected.changes.map(diff));
+      const values = (title, items) => items.length ? row(tag(title), items.join(' · ')) : null;
+      const decide = (method, label, optionId) => action(label, () => setPending({ method, label, optionId }), busy);
+      const confirm = () => {
+        setPending(null);
+        submit(pending.method, { optionId: pending.optionId, replaceDraft: Boolean(d.draft) },
+          pending.method === 'cancel' ? '已取消提案' : '已确认选择');
+      };
+      const options = d.options.map(o => {
+        const chosen = d.chosen?.optionId === o.id;
+        const recommended = d.recommendedOptionId === o.id || o.recommended;
+        return h('div', { className: 'ab-option' + (chosen ? ' ab-option-chosen' : ''), key: o.id },
+          row(h('strong', {}, o.id + ' · ' + o.label), ' ', recommended && tag('推荐'), chosen && tag('当时采用')),
+          row(o.action), o.noChangeReason && sub('维持现状的理由　' + o.noChangeReason),
+          o.recommendationReason && sub('推荐理由　' + o.recommendationReason),
+          ...o.changes.map(diff), values('预计影响', o.outcomes), values('代价', o.costs),
+          values('风险', o.risks), values('可获得的信息', o.informationGain),
+          o.obligations.length > 0 && row(tag('附带待办'), ...o.obligations.map(obligation)),
+          waiting && decide('confirm-option', '选择 ' + o.id + ' · ' + o.label, o.id));
+      });
+      return card(d.id + '　' + d.title,
+        row(h('strong', {}, d.question)), row(tag(d.point.label), tag('风险 ' + d.risk), tag(STATUS[d.status])),
+        sub(d.point.reasons.join(' · ')), row(h('strong', {}, d.handoff.label), '　', d.handoff.reason),
+        d.routing && sub('提出时　' + ({ auto: '自动', critical: '关键处询问', every: '逐项确认' })[d.routing.mode]),
+        d.parents.length > 0 && row('依赖　', ...d.parents.map(p =>
+          action(p.scopeId + '/' + p.id, () => go(p.id, p.scopeId), busy, 'ab-link'))),
+        d.forkedFrom && row('改选自　', action(d.forkedFrom, () => go(d.forkedFrom), busy, 'ab-link')),
+        d.originalChoice && compare('旧路线', d.originalChoice),
+        d.chosen && compare('当时采用 · ' + (ORIGIN[d.resolvedBy] ?? '来源未知'), d.chosen),
+        d.draft && row(tag(waiting ? '待核对草稿' : '历史草稿'), d.draft.customText ??
+          d.options.find(o => o.id === d.draft.optionId)?.label, sub(d.draft.origin === 'author' ? '你填写的原文' : '模型转述',
+          d.draft.changes.length ? (d.draft.changesOrigin === 'author' ? ' · 你填写的变化' : ' · 模型整理的变化') : ''),
+          ...d.draft.changes.map(diff),
+          waiting && (d.draft.optionId || d.draft.changes.length
+            ? decide('confirm-draft', '确认使用草稿') : sub('需要补充目标值才能确认。'))),
+        heading('候选与预计影响'), ...options,
+        waiting && h(Custom, { decision: d, submit, busy }),
+        waiting && decide('cancel', '取消此提案'),
+        pending && h('div', { className: 'ab-confirm', role: 'group' },
+          row(d.id + '　' + pending.label),
+          d.draft && pending.method !== 'confirm-draft' && row('此操作会放弃待确认的草稿。'),
+          action(pending.method === 'cancel' ? '确认取消提案' : '选择并确认', confirm, busy),
+          action('再想想', () => setPending(null), busy)),
+        h('hr', { className: 'ab-rule' }), heading('当前生效的事实和待办'),
+        !d.facts.length && !d.obligations.length && sub('暂无'),
+        ...d.facts.map(f => row(f.entity + '.' + f.key + '　' + valueText(f.value))),
+        ...d.obligations.map(obligation),
+        heading('文件与依据'),
+        ...d.evidence.map(e => row(e.id + ' · ' + (e.uri ?? '讨论摘录（来源未经独立核实）'),
+          e.quote && h('div', { className: 'ab-quote' }, e.quote), sub(e.hash?.slice(0, 12)))),
+        d.paths.length > 0 && row('计划目标　' + d.paths.join('、')),
+        sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
+        ...d.files.map(f => row(f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
+        d.anchor && row('对话位置　' + d.anchor.sessionId + ' · #' + d.anchor.eventSeq + ' · ' + (d.anchor.tool ?? '用户原始消息'),
+          action('查看附近公开对话', () => load('source', setSource), busy)),
+        source && (source.length ? row(...source.map(m => row(tag(m.role === 'user' ? '你' : '助手'), m.text)))
+          : sub('附近没有可显示的公开对话。')),
+        d.branch && (d.branch.childSessionId ? row('子会话　' + d.branch.childSessionId)
+          : row('分叉日志 ' + d.branch.id + ' · ' + d.branch.status, sub('先核对会话列表。使用 /agent-beat branch ' +
+            d.forkedFrom + ' adopt <子会话编号> 认领已创建的会话。'))),
+        d.status === 'committed' && action('查看改选影响', () => load('preview', setPreview), busy),
+        preview && h(Impact, { preview, busy, submit, key: preview.planHash }),
+        d.forkedFrom && d.status === 'committed' && action('生成续接摘要', () => load('resume', setResume), busy),
+        resume && (resume.choice ? row(sub('摘要含项目数据，请核对后再使用。可以复制到新对话。'),
+          h('textarea', { className: 'ab-input', rows: 10, readOnly: true, 'aria-label': '续接摘要', value: brief(resume) }),
+          d.branch?.childSessionId && continueDraft && row(
+            action('打开子会话并填入摘要', () => continueDraft(d.branch.childSessionId, resume), busy),
+            sub('仅填入空白草稿，不会自动发送或覆盖现有输入。')))
+          : sub('此节点的选择已被后续事实替代，请查看当前路线。')));
     }
 
-    function createWorkbench(connection) {
-      return function Workbench({ sessionId }) {
-        const [snapshot, setSnapshot] = useState(null);
-        const [scope, setScope] = useState('');
-        const [loading, setLoading] = useState(true);
-        const [notice, setNotice] = useState('');
-        const [refresh, setRefresh] = useState(0);
-        const [selected, setSelected] = useState('');
+    function createWorkbench(connection, client) {
+      function View({ sessionId }) {
+        const [view, setView] = useState(null);
+        const [selected, choose] = useState('');
+        const [file, setFile] = useState('');
         const [query, setQuery] = useState('');
-        const [fileFilter, setFileFilter] = useState('');
-        const [showImpact, setShowImpact] = useState(false);
-        const [preview, setPreview] = useState(null);
-        const [previewError, setPreviewError] = useState('');
-        const [confirmChoice, setConfirmChoice] = useState(null);
-        const [mutationNotice, setMutationNotice] = useState('');
-        const [mutationError, setMutationError] = useState('');
         const [busy, setBusy] = useState(false);
+        const [error, setError] = useState('');
+        const [notice, setNotice] = useState('');
+        const [updated, setUpdated] = useState(false);
+        const flight = React.useRef(null);
+        const stamp = React.useRef(null);
+        const decisions = view?.decisions ?? [];
+        const filtered = decisions.filter(d => (!file || pathsFor(d).includes(file)) &&
+          (!query.trim() || visibleText(d).includes(query.trim().toLowerCase())));
+        const rows = useMemo(() => treeRows(decisions), [decisions]);
+        const shown = new Set(filtered.map(d => d.id));
+        const d = filtered.find(item => item.id === selected) ?? filtered.find(item => item.handoff.waiting) ?? filtered[0];
 
-        useEffect(() => {
+        async function call(method, input, controller) {
+          const result = await connection.rpc.call(CHANNEL, method, { ...input, sessionId }, controller.signal);
+          if (!result?.ok) {
+            const code = result?.error?.code;
+            if (code?.endsWith('MIGRATION_REQUIRED')) throw Error('旧账本只读，请先运行 agent-beat migrate 查看升级说明。');
+            if (code?.endsWith('INTERNAL_ERROR') && method === 'branch') {
+              throw Error('未收到完整的回退结果。请先刷新，核对文件、子会话和分支日志，再决定是否继续。');
+            }
+            throw Error((result?.error?.message ?? '操作未完成') + ' · ' + (code ?? 'RPC'));
+          }
+          return result.value;
+        }
+
+        async function run(task, refreshOnError = false) {
+          if (flight.current) return;
           const controller = new AbortController();
-          let alive = true;
-          setLoading(true);
+          flight.current = controller;
+          setBusy(true);
+          setError('');
           setNotice('');
-          connection.rpc.call(CHANNEL, 'snapshot', {
-            sessionId, ...(scope ? { scopeId: scope } : {}),
-          }, controller.signal).then(result => {
-            if (!alive) return;
-            if (!result.ok) throw new Error(result.error?.message || '加载 agent-beat 工作台失败');
-            const value = result.value;
-            if (!value?.initialized) {
-              setSnapshot(null);
-              setNotice(value?.reason === 'not-initialized'
-                ? '当前项目还没有初始化 .agent-beat/ledger.json。\n请在项目根运行 agent-beat init，然后刷新。'
-                : '当前 DSH 会话尚未加载或不可用；请等待会话就绪后刷新。');
-              return;
+          try {
+            await task(controller);
+          } catch (err) {
+            if (controller.signal.aborted) return;
+            setError(err.message || '操作未完成');
+            if (refreshOnError) {
+              try { await snapshot(controller, view.scopeId, d?.id); }
+              catch { if (!controller.signal.aborted) setView(null); }
             }
-            setSnapshot(value);
-            if (!scope) setScope(value.scopeId);
-          }).catch(error => {
-            if (!alive || error?.name === 'AbortError') return;
-            setSnapshot(null);
-            setNotice(error?.message || '加载 agent-beat 工作台失败');
-          }).finally(() => { if (alive) setLoading(false); });
-          return () => { alive = false; controller.abort(); };
-        }, [sessionId, scope, refresh]);
-
-        const keyword = query.trim().toLowerCase();
-        const filtered = useMemo(() => {
-          if (!snapshot) return [];
-          return snapshot.decisions.filter(decision => matches(decision, keyword, fileFilter));
-        }, [snapshot, keyword, fileFilter]);
-
-        useEffect(() => {
-          if (!snapshot) return;
-          if (!filtered.some(decision => decision.id === selected)) {
-            const initial = !selected && !keyword && !fileFilter;
-            setSelected((initial ? defaultSelected(filtered) : filtered[0]?.id) ?? '');
+          } finally {
+            if (flight.current === controller) {
+              flight.current = null;
+              setBusy(false);
+            }
           }
-        }, [snapshot, filtered, selected, keyword, fileFilter]);
-
-        useEffect(() => {
-          setShowImpact(false);
-          setConfirmChoice(null);
-          setMutationError('');
-        }, [selected]);
-
-        useEffect(() => {
-          if (!selected) return;
-          document.querySelector(`.ab-workbench [data-decision-id="${selected}"]`)
-            ?.scrollIntoView?.({ block: 'nearest' });
-        }, [selected, filtered]);
-
-        useEffect(() => {
-          if (!snapshot || !selected || !snapshot.decisions.some(decision => decision.id === selected)) {
-            setPreview(null);
-            setPreviewError('');
-            return undefined;
+        }
+        async function snapshot(controller, scopeId, focus) {
+          const next = await call('snapshot', scopeId ? { scopeId } : {}, controller);
+          if (controller.signal.aborted) return;
+          if (!next?.initialized || next.sessionId !== sessionId || !next.snapshotKey) {
+            throw Error(next?.reason === 'not-initialized' ? '请在项目根运行 agent-beat init 后刷新。' : '当前会话不可用，请刷新。');
           }
-          const controller = new AbortController();
-          let alive = true;
-          setPreview(null);
-          setPreviewError('');
-          connection.rpc.call(CHANNEL, 'preview', { sessionId, decisionId: selected }, controller.signal)
-            .then(result => {
-              if (!alive) return;
-              if (!result.ok) throw new Error(result.error?.message || '无法生成影响预览');
-              setPreview(result.value);
-            }).catch(error => {
-              if (!alive || error?.name === 'AbortError') return;
-              setPreviewError(error?.message || '无法生成影响预览');
-            });
-          return () => { alive = false; controller.abort(); };
-        }, [snapshot, selected, sessionId]);
-
-        const byId = useMemo(() => new Map((snapshot?.decisions ?? []).map(decision => [decision.id, decision])), [snapshot]);
-        const allFiles = useMemo(() => [...new Set((snapshot?.decisions ?? []).flatMap(decision => decision.paths))], [snapshot]);
-        const levels = useMemo(() => {
-          const result = new Map();
-          for (const decision of filtered) {
-            const parent = decision.forkedFrom || decision.dependsOn.at(-1);
-            result.set(decision.id, result.has(parent) ? result.get(parent) + 1 : 0);
-          }
-          return result;
-        }, [filtered]);
-
-        function chooseNode(id) {
-          if (!id) return;
-          setFileFilter('');
+          setUpdated(false);
+          stamp.current = next.snapshotKey;
+          choose(focus ?? '');
           setQuery('');
-          setSelected(id);
+          setFile('');
+          setView(next);
         }
-
-        async function changeMode(nextMode) {
-          if (!snapshot || busy || nextMode === snapshot.participation?.mode) return;
-          setBusy(true);
-          setMutationError('');
-          setMutationNotice('');
-          try {
-            const result = await connection.rpc.call(CHANNEL, 'set-participation', {
-              sessionId, scopeId: snapshot.scopeId, mode: nextMode, expectedRevision: snapshot.revision,
-            });
-            if (!result.ok) throw new Error(result.error?.message || '无法切换参与方式');
-            const nextLabel = (snapshot.participation?.modes ?? [])
-              .find(item => item.id === nextMode)?.label ?? nextMode;
-            setMutationNotice(`参与方式已切换为「${nextLabel}」；只影响之后的决策点。`);
-            setRefresh(value => value + 1);
-          } catch (error) {
-            setMutationError(error?.message || '无法切换参与方式');
-          } finally {
-            setBusy(false);
-          }
+        function reload(scopeId, focus) {
+          if (flight.current) return;
+          stamp.current = null;
+          setView(null);
+          run(controller => snapshot(controller, scopeId, focus));
         }
-
-        async function confirmOption() {
-          if (!confirmChoice || busy) return;
-          setBusy(true);
-          setMutationError('');
-          setMutationNotice('');
-          try {
-            const result = await connection.rpc.call(CHANNEL, 'confirm-option', {
-              sessionId, decisionId: confirmChoice.decisionId, optionId: confirmChoice.optionId,
-              expectedRevision: confirmChoice.revision,
-            });
-            if (!result.ok) throw new Error(result.error?.message || '确认失败');
-            setMutationNotice(`已记录人工选择：${result.value.chosen?.label ?? confirmChoice.label}。`);
-            setConfirmChoice(null);
-            setRefresh(value => value + 1);
-          } catch (error) {
-            setMutationError(error?.message || '确认失败');
-          } finally {
-            setBusy(false);
-          }
+        useEffect(() => {
+          reload();
+          return () => {
+            stamp.current = null;
+            flight.current?.abort();
+            flight.current = null;
+          };
+        }, [sessionId]);
+        // Notify without replacing a draft or switching the selected node.
+        useEffect(() => {
+          if (!view || updated || !window.setInterval) return;
+          const controller = new AbortController();
+          let checking = false;
+          const timer = window.setInterval(async () => {
+            if (checking || flight.current || document.hidden) return;
+            checking = true;
+            try {
+              const result = await call('notice', { scopeId: view.scopeId }, controller);
+              if (!controller.signal.aborted && result.noticeKey !== view.noticeKey) setUpdated(true);
+            } catch {
+              // Mutations always revalidate under the writer lock. Do not
+              // interrupt local input when a background read is unavailable.
+            } finally { checking = false; }
+          }, 6000);
+          return () => { controller.abort(); window.clearInterval(timer); };
+        }, [view, updated]);
+        function go(id, scopeId = view.scopeId) {
+          if (flight.current) return;
+          if (scopeId !== view.scopeId) return reload(scopeId, id);
+          setFile('');
+          setQuery('');
+          choose(id);
+          setError('');
+          setNotice('');
         }
-
-        const selectedDecision = byId.get(selected) ?? null;
-        const header = h('div', { className: 'ab-titlebar', key: 'header' }, [
-          h('div', { key: 'title' }, [
-            h('div', { className: 'ab-title', key: 'name' }, 'Agent Beat 决策工作台'),
-            h('div', { className: 'ab-sub', key: 'sub' },
-              snapshot
-                ? `${snapshot.project.name} · 决策点工作台 · r${snapshot.revision}`
-                : '决策树与决策点交接'),
-          ]),
-          h('button', {
-            type: 'button', className: 'ab-button', key: 'refresh',
-            onClick: () => setRefresh(value => value + 1),
-          }, loading ? '加载中…' : '刷新'),
-        ]);
-
-        if (!snapshot) {
-          return h('div', { className: 'ab-workbench' }, [
-            h('style', { key: 'style' }, CSS), header,
-            h('div', { className: 'ab-notice' }, loading ? '正在读取 agent-beat 账本…' : (notice || '没有可显示的数据')),
-          ]);
+        const binding = view && { scopeId: view.scopeId, expectedRevision: view.revision,
+          snapshotKey: view.snapshotKey, decisionId: d?.id };
+        function load(method, display) {
+          if (stamp.current !== view.snapshotKey) return;
+          run(async controller => {
+            const result = await call(method, binding, controller);
+            if (!controller.signal.aborted) display(result);
+          });
         }
-
-        const auto = snapshot.auto;
-        const participation = snapshot.participation ?? {
-          mode: 'auto', label: '全自动（授权内）', description: '', modes: [],
-        };
-        const waitingCount = snapshot.decisions.filter(item => item.handoff?.waiting).length;
-        const autoText = auto.active
-          ? `自动模式：开启 · ${auto.kind} · 剩余 ${auto.remaining} 次 · 到期 ${auto.expiresAt} · ${auto.entity}.${auto.key}`
-          : '自动模式：未开启（授权只能从独立本地终端或已认证面板授予）';
-        const summary = `${snapshot.decisions.filter(item => item.resolvedBy === 'policy').length} 次自动 / ` +
-          `${snapshot.decisions.filter(item => item.resolvedBy === 'human').length} 次人工 / ` +
-          `${snapshot.decisions.filter(item => item.forkedFrom).length} 次改选`;
-        const banner = h('div', { className: 'ab-banner', key: 'banner' }, [
-          h('span', { key: 'auto', style: { color: auto.active ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-secondary)' } }, autoText),
-          h('span', { key: 'summary', className: 'ab-sub' }, `${summary} · ${snapshot.decisions.length} 个决定`),
-          snapshot.scopes.length > 1
-            ? h('label', { key: 'scope', className: 'ab-sub' }, [
-              '范围 ', h('select', {
-                key: 'select', value: snapshot.scopeId, className: 'ab-button',
-                onChange: event => { setScope(event.target.value); },
-              }, snapshot.scopes.map(item => h('option', { key: item.id, value: item.id }, item.title ?? item.id))),
-            ]) : h('span', { key: 'scope', className: 'ab-sub' }, `范围 ${snapshot.scopeId}`),
-          h('div', { key: 'modebar', className: 'ab-modebar' }, [
-            h('span', { key: 'mode-label', className: 'ab-card-title', style: { margin: 0 } }, '参与方式'),
-            h('select', {
-              key: 'mode', className: 'ab-button', value: participation.mode, disabled: busy,
-              'aria-label': '选择哪些决策点交给你', onChange: event => changeMode(event.target.value),
-            }, participation.modes.map(item => h('option', {
-              key: item.id, value: item.id, title: item.description,
-            }, item.label))),
-            h('span', { key: 'mode-description', className: 'ab-sub' }, participation.description),
-            h('span', { key: 'waiting', className: 'ab-tag ab-tag-chosen' }, `等待你决定 ${waitingCount} 个`),
-          ]),
-          mutationNotice ? h('div', { key: 'mutation-notice', className: 'ab-sub', role: 'status' }, mutationNotice) : null,
-          mutationError ? h('div', { key: 'mutation-error', className: 'ab-error', role: 'alert' }, mutationError) : null,
-        ]);
-
-        const treeRows = filtered.map(decision => {
-          const level = levels.get(decision.id) ?? 0;
-          return h('button', {
-            key: decision.id, type: 'button',
-            className: `ab-node${selected === decision.id ? ' ab-selected' : ''}${decision.status === 'superseded' ? ' past' : ''}`,
-            style: { paddingLeft: 4 + Math.min(level, 4) * 12 + 'px' },
-            'aria-pressed': selected === decision.id, title: displayTitle(decision),
-            'data-decision-id': decision.id,
-            onClick: () => setSelected(decision.id),
-          }, [
-            h('div', { key: 'body', className: 'ab-node-body' }, [
-              h('div', { key: 'line', className: 'ab-node-line' }, [
-                h('span', { key: 'id' }, decision.id),
-                h('span', { key: 'origin' }, decision.status === 'superseded' ? '原路线' : originText(decision)),
-                decision.point ? h('span', {
-                  key: 'point', className: `ab-point ab-point-${decision.point.level}`,
-                  title: decision.point.reasons.join('；'),
-                }, decision.point.label) : null,
-              ]),
-              h('span', { key: 'title', className: 'ab-node-title' }, displayTitle(decision)),
-              h('span', { key: 'answer', className: 'ab-sub' },
-                decision.handoff?.waiting ? '交给你决定' : (chosenLabel(decision) || STATUS[decision.status])),
-            ]),
-          ]);
-        });
-
-        const controls = h('div', { className: 'ab-controls', key: 'controls' }, [
-          h('input', {
-            key: 'search', type: 'search', className: 'ab-input', value: query,
-            placeholder: '搜索问题、选项或编号', 'aria-label': '搜索决定',
-            onChange: event => setQuery(event.target.value),
-          }),
-          h('select', {
-            key: 'file', className: 'ab-input', value: fileFilter, 'aria-label': '按文件筛选',
-            onChange: event => setFileFilter(event.target.value),
-          }, [
-            h('option', { key: '', value: '' }, '全部文件'),
-            ...allFiles.map(file => h('option', { key: file, value: file }, file)),
-          ]),
-          h('div', { key: 'count', className: 'ab-sub' }, `${filtered.length} / ${snapshot.decisions.length} 个节点`),
-        ]);
-
-        const treeBody = treeRows.length
-          ? h('div', { className: 'ab-tree-scroll' }, treeRows)
-          : h('div', { className: 'ab-sub' }, snapshot.decisions.length ? '没有匹配的节点，请调整筛选条件。' : '当前项目还没有决定。');
-
-        let detail = h('div', { className: 'ab-sub' }, '没有匹配的节点，请调整筛选条件。');
-        if (selectedDecision) {
-          const n = selectedDecision;
-          const chosen = n.chosen;
-          const isOpen = ['proposed', 'asked', 'answered'].includes(n.status);
-          const point = n.point;
-          const options = [...n.options];
-          if (!chosen?.optionId && (chosen?.customText || chosen?.label)) {
-            options.push({
-              id: '自定', label: chosen.label ?? chosen.customText, action: '', custom: true, changes: [],
-            });
-          }
-          const parent = byId.get(n.forkedFrom);
-          const child = n.forkedFrom ? n : snapshot.decisions.find(item => item.forkedFrom === n.id);
-          const left = parent ?? n;
-          const affected = new Set([n.id]);
-          for (const id of affected) {
-            for (const other of snapshot.decisions) {
-              if (other.status === 'committed' && other.dependsOn.includes(id)) affected.add(other.id);
+        function continueDraft(childSessionId, shown) {
+          if (stamp.current !== view.snapshotKey || flight.current) return;
+          run(async controller => {
+            const validated = await call('continue-draft', { ...binding, childSessionId }, controller);
+            if (controller.signal.aborted) return;
+            if (brief(validated) !== brief(shown)) throw Error('续接内容已更新，请重新核对。');
+            const workspace = client.get('uiWorkspace');
+            const sessions = client.get('sessions');
+            const composer = client.get('conversation')?.input;
+            if (!workspace?.openSession || !sessions?.binding || !composer?.requestDraftInitialization) {
+              throw Error('当前客户端不支持填入草稿，请复制摘要到子会话。');
             }
-          }
-          detail = h('div', {}, [
-            h('div', { key: 'info', className: 'ab-node-line' }, [
-              h('span', { key: 'id' }, n.id),
-              h('span', { key: 'status', className: 'ab-tag' }, STATUS[n.status] ?? n.status),
-              h('span', { key: 'origin' }, originText(n)),
-              h('span', { key: 'scope', style: { marginLeft: 'auto' } }, n.scopeId),
-            ]),
-            h('h2', { key: 'question', style: { fontSize: '18px', margin: '8px 0', overflowWrap: 'anywhere' } }, n.question),
-            point ? h('div', { key: 'point', className: `ab-pointbox ab-pointbox-${point.level}` }, [
-              h('div', { key: 'head', className: 'ab-node-line' }, [
-                h('strong', { key: 'label' }, point.label),
-                h('span', { key: 'handoff', className: 'ab-tag' }, n.handoff?.label ?? '交给你决定'),
-              ]),
-              h('div', { key: 'why', className: 'ab-row ab-sub' }, `为什么是决策点：${point.reasons.join('；')}`),
-              n.handoff?.reason ? h('div', { key: 'handoff-reason', className: 'ab-row ab-sub' }, n.handoff.reason) : null,
-            ]) : null,
-            n.dependsOn.length ? h('div', { key: 'deps', className: 'ab-node-line' }, [
-              h('span', { key: 'label' }, '依赖'),
-              ...n.dependsOn.map(id => byId.has(id)
-                ? h('button', { key: id, type: 'button', className: 'ab-link', onClick: () => chooseNode(id) },
-                  `${id} ${byId.get(id).title}`)
-                : h('span', { key: id }, id)),
-            ]) : null,
-            child ? h('div', { key: 'cross', className: 'ab-cross' }, [
-              left.id === n.id ? h('div', {
-                key: 'left', className: 'ab-cross-cell',
-              }, [
-                h('span', { key: 'label', className: 'ab-sub' }, `原路线 · ${left.id}`),
-                h('strong', { key: 'answer', style: { display: 'block' } }, chosenLabel(left) || STATUS[left.status]),
-              ]) : h('button', {
-                key: 'left', type: 'button', className: 'ab-cross-cell',
-                onClick: () => chooseNode(left.id),
-              }, [
-                h('span', { key: 'label', className: 'ab-sub' }, `原路线 · ${left.id}`),
-                h('strong', { key: 'answer', style: { display: 'block' } }, chosenLabel(left) || STATUS[left.status]),
-              ]),
-              h('span', { key: 'arrow', style: { alignSelf: 'center' } }, '→'),
-              child.id === n.id ? h('div', {
-                key: 'right', className: 'ab-cross-cell',
-              }, [
-                h('span', { key: 'label', className: 'ab-sub' }, `改选路线 · ${child.id}`),
-                h('strong', { key: 'answer', style: { display: 'block' } }, chosenLabel(child) || STATUS[child.status]),
-              ]) : h('button', {
-                key: 'right', type: 'button', className: 'ab-cross-cell',
-                onClick: () => chooseNode(child.id),
-              }, [
-                h('span', { key: 'label', className: 'ab-sub' }, `改选路线 · ${child.id}`),
-                h('strong', { key: 'answer', style: { display: 'block' } }, chosenLabel(child) || STATUS[child.status]),
-              ]),
-            ]) : null,
-            h('h3', { key: 'choice-title', className: 'ab-card-title', style: { marginTop: '10px' } }, '当时的选择'),
-            isOpen ? h('div', { key: 'takeover', className: 'ab-takeover' }, [
-              h('strong', { key: 'title' }, `这个${point?.label ?? '决策点'}交给你来决定`),
-              h('span', { key: 'hint', className: 'ab-sub' }, '选择一个候选并确认；确认后记录为人工选择。'),
-              confirmChoice?.decisionId === n.id ? h('div', { key: 'confirm', className: 'ab-confirm' }, [
-                h('strong', { key: 'question' }, `确认选择「${confirmChoice.label}」？`),
-                h('span', { key: 'warning' }, '提交后会把该决策点记为人工选择。'),
-                h('button', {
-                  key: 'ok', type: 'button', className: 'ab-button', disabled: busy,
-                  onClick: confirmOption,
-                }, busy ? '提交中…' : '确认提交'),
-                h('button', {
-                  key: 'no', type: 'button', className: 'ab-button', disabled: busy,
-                  onClick: () => setConfirmChoice(null),
-                }, '取消'),
-              ]) : null,
-            ]) : null,
-            ...options.map(option => {
-              const used = option.id === chosen?.optionId || option.custom === true || option.id === chosen?.label;
-              return h('div', {
-                key: `option-${option.id}`,
-                className: `ab-option${used ? ' ab-option-chosen' : ''}`,
-              }, [
-                h('div', { key: 'head', className: 'ab-node-line' }, [
-                  h('span', { key: 'chip', className: 'ab-tag' }, option.id),
-                  option.recommended ? h('span', { key: 'rec', className: 'ab-tag' }, '推荐') : null,
-                  used ? h('span', { key: 'used', className: 'ab-tag ab-tag-chosen' }, '✓ 当时采用') : null,
-                  h('strong', { key: 'label' }, option.label),
-                ]),
-                option.action && option.action !== option.label ? h('div', { key: 'action', className: 'ab-row' }, option.action) : null,
-                option.recommendationReason ? h('div', { key: 'reason', className: 'ab-row ab-sub' }, `依据 · ${option.recommendationReason}`) : null,
-                option.risks?.length ? h('div', { key: 'risks', className: 'ab-row ab-sub' }, `风险 · ${option.risks.join('，')}`) : null,
-                option.costs?.length ? h('div', { key: 'costs', className: 'ab-row ab-sub' }, `代价 · ${option.costs.join('，')}`) : null,
-                option.outcomes?.length ? h('div', { key: 'outcomes', className: 'ab-row ab-sub' }, `结果 · ${option.outcomes.join('，')}`) : null,
-                ...(option.changes ?? []).map((change, index) => h('code', {
-                  key: `change-${index}`, className: 'ab-code',
-                }, `${change.entity ? `${change.entity}.` : ''}${change.key}   ${JSON.stringify(change.from)} → ${JSON.stringify(change.to)}`)),
-                isOpen ? h('div', { key: 'pick', style: { marginTop: '5px' } },
-                  h('button', {
-                    type: 'button', className: 'ab-button', disabled: busy,
-                    onClick: () => {
-                      setConfirmChoice({
-                        decisionId: n.id, optionId: option.id, label: option.label,
-                        revision: snapshot.revision,
-                      });
-                      setMutationError('');
-                      setMutationNotice('');
-                    },
-                  }, '选择并确认')) : null,
-              ]);
-            }),
-            h('h3', { key: 'out-title', className: 'ab-card-title', style: { marginTop: '10px' } }, '文件与依据'),
-            ...n.paths.map(path => {
-              const file = n.files?.find(item => item.path === path);
-              const before = file?.before?.existed ? (file.before.hash?.slice(0, 10) || '已存在') : '新建';
-              const after = file?.after?.existed ? (file.after.hash?.slice(0, 10) || '已存在') : (file ? '待登记' : '未登记');
-              return h('div', { key: `path-${path}`, className: 'ab-node-line', style: { margin: '3px 0' } }, [
-                h('span', { key: 'path' }, path),
-                h('span', { key: 'hash' }, file ? `${before} → ${after}` : '尚无产物'),
-                h('span', { key: 'badge', className: 'ab-tag' }, ARTIFACT[n.artifactStatus] ?? '声明目标'),
-              ]);
-            }),
-            ...n.evidence.map(item => h('div', { key: `evidence-${item.id}`, className: 'ab-node-line', style: { margin: '3px 0' } }, [
-              h('span', { key: 'uri' }, item.uri ?? item.id),
-              item.hash ? h('span', { key: 'hash' }, item.hash.slice(0, 12)) : null,
-              h('span', { key: 'badge', className: 'ab-tag' }, '提案依据'),
-            ])),
-            !n.paths.length && !n.evidence.length
-              ? h('div', { key: 'no-outputs', className: 'ab-sub' }, '没有登记文件。')
-              : null,
-            h('hr', { key: 'rule', className: 'ab-rule' }),
-            h('div', { key: 'footer', className: 'ab-node-line' }, [
-              h('p', { key: 'readonly', className: 'ab-sub', style: { margin: 0 } }, '浏览和搜索不会改动账本；只有明确确认一个候选才会写入决定。'),
-              n.status === 'committed' && /^d-\d+$/.test(n.id) ? h('button', {
-                key: 'impact', type: 'button', className: 'ab-button',
-                'aria-expanded': showImpact,
-                onClick: () => setShowImpact(value => !value),
-              }, showImpact ? '收起影响' : '查看改选影响') : null,
-            ]),
-            showImpact ? h('div', { key: 'impact-note', className: 'ab-notice' }, [
-              h('strong', { key: 'affected' }, `可能需要重算 · ${[...affected].join('、')}`),
-              h('p', { key: 'explain', className: 'ab-sub' }, '这里只显示导出范围内的依赖。完整影响和文件变动须在项目终端重新核对。以下命令只做预览。'),
-              h('code', { key: 'command', className: 'ab-code' }, `agent-beat revert --id ${n.id} --fork`),
-            ]) : null,
-          ]);
+            workspace.openSession(childSessionId);
+            const child = sessions.binding(childSessionId);
+            if (child?.sessionId !== childSessionId) throw Error('子会话尚未就绪，请复制摘要。');
+            composer.requestDraftInitialization(child, { prompt: brief(validated), whenDraftExists: 'keep' });
+          });
+        }
+        function submit(method, data, message) {
+          if (stamp.current !== view.snapshotKey || flight.current) return;
+          stamp.current = null;
+          setView(null);
+          run(async controller => {
+            const result = await call(method, { ...data, ...binding }, controller);
+            if (controller.signal.aborted) return;
+            if (method !== 'set-participation' && !result?.applied) throw Error('未收到更改回执，请刷新核对。');
+            await snapshot(controller, view.scopeId, result.forkId ?? result.decisionId ?? d?.id);
+            if (!controller.signal.aborted) setNotice(result.warning ?? (message + (result.childSessionId ? ' · 子会话 ' + result.childSessionId : '')));
+          }, true);
         }
 
-        let impactBody;
-        if (previewError) impactBody = h('div', { className: 'ab-notice' }, previewError);
-        else if (!preview) impactBody = h('div', { className: 'ab-sub' }, '生成影响预览…');
-        else {
-          impactBody = h('div', {}, [
-            h('div', { key: 'summary', className: 'ab-row ab-sub' },
-              `将撤回 ${preview.decisions.length} 个决定 · 处理 ${preview.files.length} 个文件 · ${preview.facts.length} 条事实 · ${preview.obligations.length} 项待办`),
-            preview.decisions.length ? h('div', { key: 'decisions' }, [
-              h('div', { key: 'title', className: 'ab-card-title' }, '将撤回的决定'),
-              ...preview.decisions.map(item => h('div', { key: item.id, className: 'ab-row' }, `${item.id} · ${item.title}`)),
-            ]) : null,
-            preview.files.length ? h('div', { key: 'files' }, [
-              h('div', { key: 'title', className: 'ab-card-title' }, '受影响文件'),
-              ...preview.files.map(file => h('div', { key: file.path, className: 'ab-row' }, `${file.path}${file.changed ? ' · 将恢复' : ''}`)),
-            ]) : null,
-            preview.facts.length ? h('div', { key: 'facts' }, [
-              h('div', { key: 'title', className: 'ab-card-title' }, '受影响事实'),
-              ...preview.facts.map((fact, index) => h('div', { key: `${fact.entity}.${fact.key}.${index}`, className: 'ab-row' },
-                `${fact.entity}.${fact.key}: ${valueText(fact.from)} → ${valueText(fact.to)}`)),
-            ]) : null,
-            preview.obligations.length ? h('div', { key: 'obligations' }, [
-              h('div', { key: 'title', className: 'ab-card-title' }, '受影响待办'),
-              ...preview.obligations.map(item => h('div', { key: item.id, className: 'ab-row' }, item.text)),
-            ]) : null,
-          ]);
-        }
+        const header = h('div', { className: 'ab-titlebar' },
+          h('div', { className: 'ab-title' }, 'Agent Beat 决策树', view && sub(view.project.name + ' · r' + view.revision)),
+          action('刷新', () => reload(view?.scopeId, d?.id), busy));
+        const body = (...items) => h('div', { className: 'ab-workbench' },
+          h('style', {}, CSS), header, error && h('div', { className: 'ab-error', role: 'alert' }, error),
+          notice && h('div', { className: 'ab-notice', role: 'status' }, notice),
+          updated && view && h('div', { className: 'ab-notice', role: 'status' },
+            '决策、授权或补录建议有更新。请先保留未保存的输入，再刷新查看。'), ...items);
+        if (!view) return body(sub(busy ? '正在核对账本…' : '暂无可显示的决策'));
+        const { auto, participation, counts } = view;
+        const waiting = decisions.filter(item => item.handoff.waiting);
+        const paths = [...new Set(decisions.flatMap(pathsFor))].sort();
+        return body(
+          h('section', { className: 'ab-banner' },
+            view.scopes.length > 1 ? select('范围', view.scopeId, view.scopes.map(s => [s.id, s.title ?? s.id]),
+              id => reload(id), busy) : tag('范围 ' + view.scopeId),
+            sub(counts.activeFacts + ' 条现行事实 · ' + counts.openObligations + ' 项待办'),
+            h('div', { className: 'ab-modebar' }, heading('参与方式'),
+              select('参与方式', participation.mode, participation.modes.map(m => [m.id, m.label]),
+                mode => submit('set-participation', { mode }, '已切换后续决策的参与方式'), busy),
+              sub(participation.description)),
+            auto.active ? sub((auto.paused ? '已暂停使用授权' : '已有授权') + ' · ' + auto.kind + ' · ' +
+              auto.entity + '.' + auto.key + ' · ' + auto.paths.join('、') + ' · 剩余 ' + auto.remaining + ' 次 · ' + auto.expiresAt)
+              : sub('暂无自动授权。选择自动模式不会授予权限，可在本地面板设置授权。'),
+            action('交给你决定 ' + waiting.length + ' 个', () => go(waiting[0]?.id), busy || !waiting.length)),
+          h(Capture, { key: view.snapshotKey, suggestions: view.suggestions ?? [], busy, submit, pending: counts.openDecisions > 0 }),
+          h('div', { className: 'ab-grid' },
+            card('选择路线 · 显示 ' + filtered.length + ' / ' + decisions.length,
+              h('div', { className: 'ab-controls' },
+                field('搜索问题、选项或编号', query, value => { setQuery(value); choose(''); }, '也可搜索文件和事实字段'),
+                select('筛选文件', file, [['', '全部文件'], ...paths.map(p => [p, p])], value => { setFile(value); choose(''); }, busy)),
+              h('div', { className: 'ab-tree-scroll', role: 'group', 'aria-label': '决策树' },
+                ...rows.filter(([item]) => shown.has(item.id)).map(([item, depth]) => h('button', {
+                  key: item.id, type: 'button', 'aria-pressed': d?.id === item.id,
+                  className: 'ab-node' + (d?.id === item.id ? ' ab-selected' : '') +
+                    (['superseded', 'cancelled'].includes(item.status) ? ' past' : ''),
+                  style: { paddingLeft: (6 + Math.min(depth, 8) * 12) + 'px' }, disabled: busy,
+                  onClick: () => { choose(item.id); setError(''); setNotice(''); },
+                }, h('span', { className: 'ab-node-body' },
+                  h('span', { className: 'ab-node-title' }, item.forkedFrom ? '↳ 改选 ' : depth ? '└ ' : '', item.id + ' ' + item.title),
+                  h('span', { className: 'ab-node-line' }, item.handoff.label + ' · ' + choice(item.chosen)),
+                  h('span', { className: 'ab-node-line' }, item.forkedFrom && '来自 ' + item.forkedFrom,
+                    item.dependsOn.length > 0 && '依赖 ' + item.dependsOn.join('、')))))),
+              !filtered.length && sub('没有符合条件的决策。')),
+            d && h(Details, { key: view.snapshotKey + d.id + JSON.stringify([query, file]),
+              d, submit, load, go, busy,
+              continueDraft: d.anchor?.sessionId === sessionId ? continueDraft : null })));
+      }
 
-        return h('div', { className: 'ab-workbench' }, [
-          h('style', { key: 'style' }, CSS),
-          header, banner,
-          h('div', { className: 'ab-grid', key: 'grid' }, [
-            h('section', { className: 'ab-card', key: 'tree' }, [
-              h('h3', { className: 'ab-card-title', key: 'title' }, '决策树'),
-              controls, treeBody,
-              h('p', { key: 'foot', className: 'ab-sub', style: { marginTop: '6px' } }, '选中节点可对照推荐与实际选择。旧路线保留在树中，可随时回看。'),
-            ]),
-            h('section', { className: 'ab-card', key: 'detail' }, [
-              h('h3', { className: 'ab-card-title', key: 'title' }, '决策详情'), detail,
-            ]),
-            h('section', { className: 'ab-card', key: 'impact' }, [
-              h('h3', { className: 'ab-card-title', key: 'title' }, '影响预览 · fork'),
-              impactBody,
-              h('div', { key: 'hint', className: 'ab-sub', style: { marginTop: '8px' } },
-                '工作台可切换参与方式并确认当前决策点的候选方案；自定义回答、回退和自动授权仍在独立本地入口执行。'),
-            ]),
-          ]),
-        ]);
+      return function Workbench({ sessionId }) {
+        return h(View, { key: sessionId, sessionId });
       };
     }
 
@@ -572,7 +505,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'sidebarRightTabs', 'connection'],
       apply(ctx) {
         const connection = ctx.get('connection') ?? ctx.connection;
-        const Workbench = createWorkbench(connection);
+        const Workbench = createWorkbench(connection, ctx);
 
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: TYPE_ID,

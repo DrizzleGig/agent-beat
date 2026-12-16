@@ -25,7 +25,7 @@ export const SAFE_MESSAGES = Object.freeze({
   DSH_BRANCH_AMBIGUOUS: 'The DSH fork outcome is uncertain. Inspect the session list and adopt the child session.',
   DSH_BRANCH_CORRUPT: 'The DSH branch journal failed validation.',
   DSH_BRANCH_EXISTS: 'This decision already has a completed DSH branch.',
-  DSH_BRANCH_FORK_FAILED: 'The file revert completed but the DSH session fork failed. Retry from the source session.',
+  DSH_BRANCH_FORK_FAILED: '文件已回退，分叉结果待核对。请先查看分支日志并核对子会话。',
   DSH_BRANCH_NOT_FOUND: 'No DSH branch operation was found.',
   DSH_BRANCH_STATE_CONFLICT: 'The DSH branch journal and ledger state do not agree.',
   DSH_CWD_CHANGED: 'The DSH working directory changed after pre-execute. Refresh the operation.',

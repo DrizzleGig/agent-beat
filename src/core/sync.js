@@ -58,8 +58,11 @@ export function readLedgerSync(root = process.cwd()) {
   return data;
 }
 
-export function gateProjectSync(root, { scopeId = 'default', tool = null, path = null, paths } = {}) {
-  const ledger = readLedgerSync(root);
+export function gateProjectSync(root, input = {}) {
+  return evaluateSync(root, input, readLedgerSync(root));
+}
+
+export function evaluateSync(root, { scopeId = 'default', tool = null, path = null, paths }, ledger) {
   if (ledger.schemaVersion !== SCHEMA_VERSION) {
     fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
   }

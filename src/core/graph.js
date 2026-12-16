@@ -13,7 +13,7 @@ export function parentsOf(ledger) {
   const lastWriter = new Map();
   for (const d of activeOrder(ledger)) {
     if (d.importedVersion) continue;
-    const inputs = [...d.paths, ...d.evidence.map(e => e.uri)];
+    const inputs = [...d.paths, ...d.evidence.map(e => e.uri).filter(Boolean)];
     for (const path of inputs) {
       const prior = lastWriter.get(fileKey(path));
       if (prior) graph.get(d.id).add(prior);

@@ -120,7 +120,7 @@ function environment({ root, sourceSessionId, sourceEventSeq, callId = CALL_ID, 
 test('a confirmed branch commits the file revert as dsh-command and forks the anchored live session', async t => {
   const { root, id, sessionId, eventSeq } = await anchored(t);
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
-  const result = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent });
+  const result = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation });
   assert.equal(result.ok, true);
   assert.deepEqual(env.state.forkCalls, [{ sessionId, atSeq: eventSeq }]);
   const ledger = await readLedger(root);
@@ -158,7 +158,7 @@ test('a failed DSH fork leaves the file revert committed and retry only repeats 
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
   env.state.failNextFork = 'FORK_TRANSPORT';
   await assert.rejects(
-    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent }),
+    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
     { code: 'DSH_BRANCH_FORK_FAILED' },
   );
   let ledger = await readLedger(root);
@@ -170,7 +170,9 @@ test('a failed DSH fork leaves the file revert committed and retry only repeats 
   assert.equal(branch.childSessionId, null);
   assert.equal(env.state.forkCalls.length, 1);
 
-  const retry = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent });
+  await assert.rejects(executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, resume: true }),
+    { code: 'DSH_BRANCH_AMBIGUOUS' });
+  const retry = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, resume: true, retryId: branch.id });
   assert.equal(retry.ok, true);
   ledger = await readLedger(root);
   assert.equal(ledger.transactions.length, 1);
@@ -186,7 +188,7 @@ test('a child created before an attach failure can be adopted without repeating 
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
   env.state.throwAfterCreate = true;
   await assert.rejects(
-    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent }),
+    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
     { code: 'DSH_BRANCH_FORK_FAILED' },
   );
   const ledgerBefore = await readFile(ledgerPath(root));
@@ -213,7 +215,7 @@ test('a persisted forking state is never blindly retried and can be resolved by 
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
   env.state.throwAfterCreate = true;
   await assert.rejects(
-    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent }),
+    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
     { code: 'DSH_BRANCH_FORK_FAILED' },
   );
   const childId = env.state.lastChildId;
@@ -225,7 +227,7 @@ test('a persisted forking state is never blindly retried and can be resolved by 
   assert.equal(moved.updated, true);
   const before = env.state.forkCalls.length;
   await assert.rejects(
-    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent }),
+    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, resume: true }),
     { code: 'DSH_BRANCH_AMBIGUOUS' },
   );
   assert.equal(env.state.forkCalls.length, before);
@@ -246,7 +248,7 @@ test('branch execution fails closed when the anchored session event no longer ma
   const ledgerBefore = await readFile(ledgerPath(root));
   const fileBefore = await readFile(join(root, '接口.txt'));
   await assert.rejects(
-    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent }),
+    executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
     { code: 'DSH_ANCHOR_EVENT_MISMATCH' },
   );
   assert.deepEqual(await readFile(ledgerPath(root)), ledgerBefore);
@@ -271,12 +273,14 @@ test('the DSH command requires confirm, previews first, and reports completion o
   assert.equal(withoutConfirm.kind, 'success');
   assert.match(withoutConfirm.text, /未确认前不会改文件/);
   assert.equal(env.state.forkCalls.length, 0);
-  const confirmed = await call(`branch ${id} confirm`);
+  assert.equal((await call(`branch ${id} confirm`)).kind, 'error');
+  const command = preview.text.split('/agent-beat ').at(-1);
+  const confirmed = await call(command);
   assert.equal(confirmed.kind, 'success');
   assert.match(confirmed.text, /已回退并创建 DSH 分支/);
   assert.match(confirmed.text, new RegExp(env.state.lastChildId));
   assert.equal(env.state.forkCalls.length, 1);
-  const repeated = await call(`branch ${id} confirm`);
+  const repeated = await call(command);
   assert.equal(repeated.kind, 'error');
   assert.match(repeated.text, /DSH_BRANCH_EXISTS/);
 });
@@ -295,7 +299,7 @@ test('a decision without a write anchor can preview and branch from its creation
   assert.equal(preview.branch.files.length, 0);
 
   const env = environment({ root, sourceSessionId: 'session-source', sourceEventSeq: 7 });
-  const result = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent });
+  const result = await executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation });
   assert.equal(result.ok, true);
   assert.deepEqual(env.state.forkCalls, [{ sessionId: 'session-source', atSeq: 7 }]);
   const ledger = await readLedger(root);
@@ -311,7 +315,7 @@ test('a decision without a write anchor can preview and branch from its creation
 test('the DSH host branch path can be consumed through the host-neutral paired result contract', async t => {
   const { root, id, sessionId, eventSeq } = await anchored(t);
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
-  const result = await executePairedRollbackDsh(env.ctx, { root, decisionId: id, agent: env.agent });
+  const result = await executePairedRollbackDsh(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation });
   assert.equal(result.ok, true);
   assert.equal(result.host, 'dsh');
   assert.equal(result.applied, true);
@@ -322,4 +326,94 @@ test('the DSH host branch path can be consumed through the host-neutral paired r
   const branch = (await readDshBranches(root)).branches[0];
   assert.equal(result.conversation.childSessionId, branch.childSessionId);
   assert.equal(result.rollbackId, branch.id);
+});
+
+async function stagedBranch(root, id) {
+  const { beginDshBranch } = await import('../src/hosts/dsh/branches.js');
+  const view = await previewDshBranch(root, { id });
+  const { anchor, branch } = view;
+  await beginDshBranch(root, {
+    decisionId: id, forkDecisionId: branch.forkDecisionId,
+    parentSessionId: anchor.sessionId, parentEventSeq: anchor.eventSeq,
+    tool: anchor.tool, callId: anchor.callId, artifactId: anchor.artifactId,
+    planHash: branch.planHash, baseRevision: view.revision,
+  });
+  return view;
+}
+
+test('prepared DSH journal recovers the exact committed transaction without repeating file changes', async t => {
+  const { reviewRevert } = await import('../src/core/rollback.js');
+  const { root, id, sessionId, eventSeq } = await anchored(t);
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  const view = await stagedBranch(root, id);
+  const opts = { root, decisionId: id, agent: env.agent, resume: true };
+  await assert.rejects(executeDshBranch(env.ctx, opts), { code: 'DSH_BRANCH_STATE_CONFLICT' });
+  await reviewRevert(root, { id, fork: true, expectedRevision: view.revision,
+    expectedHash: view.branch.planHash }, async () => true, undefined, 'dsh-command');
+  await writeFile(join(root, '接口.txt'), '回退后用户又做了编辑');
+  const result = await executeDshBranch(env.ctx, opts);
+  assert.equal(result.forkDecisionId, view.branch.forkDecisionId);
+  assert.equal((await readLedger(root)).transactions.length, 1);
+  assert.equal(await readFile(join(root, '接口.txt'), 'utf8'), '回退后用户又做了编辑');
+  assert.equal(env.state.forkCalls.length, 1);
+  await assert.rejects(executeDshBranch(env.ctx, opts), { code: 'DSH_BRANCH_EXISTS' });
+  assert.equal(env.state.forkCalls.length, 1);
+});
+
+test('an older preview cannot authorize a larger rollback after a crash before commit', async t => {
+  const { root, id, sessionId, eventSeq } = await anchored(t);
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  const old = await stagedBranch(root, id);
+  await choose(root, { paths: [], key: 'other', dependsOn: [id] });
+  const act = confirmation => executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation });
+  await assert.rejects(act(old.confirmation), { code: 'PLAN_CHANGED' });
+  assert.equal((await readLedger(root)).transactions.length, 0);
+  assert.deepEqual(await readFile(join(root, '接口.txt')), after);
+  const fresh = await previewDshBranch(root, { id });
+  assert.equal(fresh.branch.decisions.length, 2);
+  await act(fresh.confirmation);
+  assert.deepEqual((await readDshBranches(root)).branches.map(b => b.status), ['failed', 'forked']);
+});
+
+test('a proposal anchor wins over the later write and only public conversation text is displayed', async t => {
+  const { publicConversation } = await import('../src/hosts/dsh/branch-action.js');
+  const { root, id, sessionId } = await anchored(t);
+  await recordDshCreationAnchor(root, { decisionId: id, sessionId, eventSeq: 5, tool: 'beat_plan', callId: CALL_ID });
+  const view = await previewDshBranch(root, { id });
+  assert.equal(view.anchorSource, 'creation');
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: 5, tool: 'beat_plan' });
+  const content = text => [{ type: 'text', text }];
+  env.sessions.get(sessionId).events.unshift(
+    { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, content: content('偏好') } },
+    { seq: 2, type: 'user/message', data: { source: { kind: 'runtime-context' }, content: content('private') } },
+    { seq: 3, type: 'assistant/message', data: { message: { content: [
+      { type: 'thinking', text: 'private' }, ...content('方案'), { type: 'tool-call', text: 'private' },
+    ] } } });
+  const messages = await publicConversation(env.ctx, view.anchor, { root, agent: env.agent });
+  assert.deepEqual(messages.map(m => m.text), ['偏好', '方案']);
+});
+test('prompt-anchored branches reject changed source text and unrelated child transcripts', async t => {
+  const { digest } = await import('../src/core/snapshots.js');
+  const { validateDshChild } = await import('../src/hosts/dsh/branch-action.js');
+  const root = await setup(t);
+  const id = await choose(root, { paths: [] });
+  const sessionId = 'session-source', eventSeq = 3;
+  await recordDshCreationAnchor(root, {
+    decisionId: id, sessionId, eventSeq, promptHash: digest('统计订单'), tool: null, callId: null,
+  });
+  const view = await previewDshBranch(root, { id });
+  assert.equal(view.anchorSource, 'prompt');
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  const event = text => ({ type: 'user/message', seq: eventSeq,
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } });
+  env.sessions.get(sessionId).events = [event('其他要求')];
+  const execute = () => executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: view.confirmation });
+  await assert.rejects(execute(), { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
+  assert.equal((await readLedger(root)).transactions.length, 0);
+  env.sessions.get(sessionId).events = [event('统计订单')];
+  const result = await execute();
+  assert.equal(await validateDshChild(env.ctx, result.branch, result.childSessionId, root), 4);
+  env.sessions.get(result.childSessionId).events = [event('另一段对话')];
+  await assert.rejects(validateDshChild(env.ctx, result.branch, result.childSessionId, root),
+    { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
 });
