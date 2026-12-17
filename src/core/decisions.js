@@ -299,7 +299,7 @@ export async function gateProject(root, { scopeId = 'default', tool = null, path
     return { allowed: false, code: 'UNSAFE_PATH', risk: 'critical', action: 'gate', message: error.message,
       revision: ledger.revision, decisionIds: [], advisoryDecisionIds: [], coverage: 'local-check' };
   }
-  const verdict = evaluateGate({ ledger, scopeId, tool, path, operation });
+  const verdict = evaluateGate({ ledger, scopeId, tool, path, operation, observe: options.observe });
   if (operationId == null || (!verdict.allowed && verdict.code !== 'ARTIFACT_REQUIRED')) return verdict;
   const artifact = ledger.artifacts.find(a => a.id === operationId && a.status === 'prepared');
   const match = tool === 'write' && artifact && artifact.scopeId === scopeId &&

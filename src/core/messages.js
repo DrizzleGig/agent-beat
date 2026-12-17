@@ -12,6 +12,7 @@ export const SAFE_MESSAGES = Object.freeze({
   ARTIFACT_REQUIRED: 'A prepared artifact baseline is required.',
   ARTIFACT_TOO_LARGE: 'A file exceeds the snapshot size limit.',
   CHECK_FAILED: 'A required output check failed.',
+  DECISION_REQUIRED: 'Review the actual change. Split extra choices and propose them with beat_plan before writing.',
   DECISION_CLOSED: 'The decision is closed.',
   DECISION_NOT_FOUND: 'The decision was not found.',
   DEPENDENCY_CHANGED: 'A dependency of this decision has changed.',

@@ -62,7 +62,7 @@ export function gateProjectSync(root, input = {}) {
   return evaluateSync(root, input, readLedgerSync(root));
 }
 
-export function evaluateSync(root, { scopeId = 'default', tool = null, path = null, paths }, ledger) {
+export function evaluateSync(root, { scopeId = 'default', tool = null, path = null, paths }, ledger, observe) {
   if (ledger.schemaVersion !== SCHEMA_VERSION) {
     fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
   }
@@ -76,5 +76,5 @@ export function evaluateSync(root, { scopeId = 'default', tool = null, path = nu
       revision: ledger.revision, decisionIds: [], advisoryDecisionIds: [], coverage: 'local-check',
     };
   }
-  return evaluateGate({ ledger, scopeId, tool, path, operation });
+  return evaluateGate({ ledger, scopeId, tool, path, operation, observe });
 }

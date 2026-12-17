@@ -16,8 +16,8 @@ export const PARTICIPATION_LABELS = Object.freeze({
 
 export const PARTICIPATION_DESCRIPTIONS = Object.freeze({
   auto: '授权范围内的决策点可自动采用推荐；高风险和授权外选择仍交给你。',
-  critical: '常规选择可在授权内自动处理；范围、路线、依赖和重要取舍交给你。',
-  every: '每个会影响结果的决策点都交给你选择。',
+  critical: '只在授权内自动处理可识别的局部常规选择。重大或影响不明的提案交给你。',
+  every: '每个已登记决策都由你确认。支持的写入工具会暂停影响不明的改动。未接入的工具和未公开的选择无法自动拦截。',
 });
 
 export const DECISION_POINT_LABELS = Object.freeze({
@@ -75,7 +75,7 @@ export function classifyDecisionPoint(decision) {
       reasons.push('有多个方案会改变结果，需要权衡');
     }
     if (level === 'routine') reasons.push(fields.length
-      ? '只涉及 ' + fields[0] + '，未声明额外代价、风险或承诺'
+      ? '仅涉及单个文本目标的局部表达或排版（' + fields[0] + '）'
       : '仅涉及保留现有结果，没有额外承诺');
   }
   return {

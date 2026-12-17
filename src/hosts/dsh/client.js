@@ -109,6 +109,8 @@ window.__ModuleLoader__.load({
 .ab-state{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:var(--accent);font-size:12px;font-weight:600}
 .ab-state.ab-circle{width:19px;height:19px;border-radius:50%;background:var(--tint);flex:none;margin-top:1px}
 .ab-state.ab-wait{color:var(--hot)}
+.ab-state.ab-check-error{color:var(--warn)}
+.ab-state.ab-check-error.ab-circle{background:var(--rose)}
 .ab-state.ab-wait.ab-circle{background:var(--amber);box-shadow:0 0 0 1px #c4873444}
 .ab-state.ab-past,.ab-node.ab-past{color:var(--muted)}
 .ab-state.ab-past.ab-circle{background:var(--hover)}
@@ -242,6 +244,7 @@ window.__ModuleLoader__.load({
       search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
       file: 'M14 3H5v18h14V8l-5-5v5h5M9 12h6m-6 4h4',
       next: 'm9 6 6 6-6 6', back: 'm15 6-6 6 6 6', arrow: 'M4 12h16m-6-6 6 6-6 6',
+      warning: 'M12 3 2 21h20ZM12 9v5m0 3v.1',
       check: 'm5 12 5 5L20 7', time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
       past: 'M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l-3 2',
       star: 'm12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7Z',
@@ -262,8 +265,9 @@ window.__ModuleLoader__.load({
     const badge = d => d.handoff.waiting ? 'wait' : d.status === 'committed' ? 'live' : 'past';
     const labelFor = d => d.handoff.waiting ? (d.draft ? '草稿待确认' : '等你决定') : STATUS[d.status] ?? d.handoff.label;
     const state = (d, compact = false) => h('span', {
-      className: 'ab-state ab-' + badge(d) + (compact ? ' ab-circle' : ''), title: d.handoff.label,
-    }, icon(({ wait: 'time', live: 'check', past: 'past' })[badge(d)], compact ? 14 : 16), !compact && labelFor(d));
+      className: 'ab-state ab-' + (d.verification?.problem ? 'check-error' : badge(d)) + (compact ? ' ab-circle' : ''), title: d.verification?.problem ? verificationLabel(d.verification) : d.handoff.label,
+    }, icon(d.verification?.problem ? 'warning' : ({ wait: 'time', live: 'check', past: 'past' })[badge(d)],
+      compact ? 14 : 16), !compact && (d.verification?.problem ? verificationLabel(d.verification) : labelFor(d)));
     const riskName = risk => ({ low: '低风险', medium: '中风险', high: '高风险', critical: '极高风险' })[risk] ?? risk;
     const reasonText = s => s.replace(/风险等级 (low|medium|high|critical)/g, (_, risk) => riskName(risk));
 
@@ -416,7 +420,7 @@ window.__ModuleLoader__.load({
               if (d.id !== current.id) stems.add(d.id);
             }
             const depth = active ? 0 : guides.length;
-            const caption = d.handoff.waiting ? labelFor(d) : (badge(d) === 'past' ? labelFor(d) :
+            const caption = d.verification?.problem ? verificationLabel(d.verification) : d.handoff.waiting ? labelFor(d) : (badge(d) === 'past' ? labelFor(d) :
               d.forkedFrom ? '改选' : ({ human: '手动', policy: '自动' })[d.resolvedBy] ?? '已采用');
             return h('div', { className: 'ab-tree-item', key: d.id, style: { '--indent': depth * 20 + 'px' } },
               !active && guides.map((line, i) => line && h('span', { key: i, className: stems.has(line) ? 'ab-stem is-path' : 'ab-stem', style: { '--x': 18 + i * 20 + 'px' } })),
@@ -611,6 +615,25 @@ window.__ModuleLoader__.load({
           o.obligations.length > 0 && row(tag('附带待办'), ...o.obligations.map(obligation))));
     }
 
+    function verificationLabel(v) {
+      if (!v) return '';
+      if (v.status === 'verified') return v.checkCount ? '核验通过' : '文件与依据已核对';
+      if (v.status === 'check-failed') return '产物检查失败';
+      if (v.status === 'drift') return '文件已变化';
+      if (v.status === 'unverified') return v.problem === 'EVIDENCE_STALE' ? '依据已变化' : '无法完成核验';
+      return '尚未复核';
+    }
+
+    function Verification({ value: v }) {
+      if (!v) return null;
+      return block(v.problem ? 'box caution' : 'box',
+        h('strong', {}, verificationLabel(v)),
+        sub(v.checkCount ? '约定检查 ' + v.checkCount + ' 项' : '未设置额外产物检查',
+          v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
+        v.status === 'drift' && row('当前文件与登记版本不同，请先核对后续修改。'),
+        ...v.failures.map(f => row(f.id, f.path && ' · ' + f.path, ' · ', f.reason, '（', f.code, '）')));
+    }
+
     function Evidence({ d, go, busy, parentName }) {
       const changes = (name, item) => item?.changes?.length > 0 && block('box', h('strong', {}, name), ...item.changes.map(diff));
       return h(React.Fragment, {},
@@ -624,6 +647,7 @@ window.__ModuleLoader__.load({
         heading('文件与依据'),
         d.paths.length > 0 && row('计划目标　' + d.paths.join('、')),
         sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
+        h(Verification, { value: d.verification }),
         ...d.files.map(f => block('box', f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
         ...d.evidence.map(e => block('box', e.id + ' · ' + (e.uri ?? '讨论摘录（来源未经独立核实）'),
           e.quote && block('quote', e.quote), sub(e.hash))),
@@ -715,6 +739,9 @@ window.__ModuleLoader__.load({
             showTab('result');
           }, busy, 'ab-link')),
         adoption,
+        d.verification?.problem && tab !== 'result' && block('box caution',
+          h('strong', {}, verificationLabel(d.verification)), '　',
+          action('查看核验详情', () => { setPending(null); showTab('result'); }, busy, 'ab-link')),
         successors.length > 0 && block('trail', '后续改选', ...successors.map(s =>
           action(s.id + ' · ' + labelFor(s), () => go(s.id), busy, 'ab-link'))),
         waiting && d.originalChoice && block('box', '原路线　', choice(d.originalChoice), sub('请重新选择，或写下自己的方案。')),

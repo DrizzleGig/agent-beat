@@ -11,6 +11,8 @@ import { readLedger } from '../core/ledger.js';
 import { SAFE_MESSAGES } from '../core/messages.js';
 import { pathKey } from '../core/paths.js';
 import { toPosix } from '../core/schema.js';
+import { toolEdits } from './write-observation.js';
+import { uncoveredHook } from './uncovered.js';
 import { normalizedScope, reasonText, safeCode } from './host-errors.js';
 
 const GUARDED_TOOLS = new Set(['Write', 'Edit']);
@@ -35,12 +37,11 @@ function targetFor(rootPath, event) {
 }
 
 export async function claudePreToolUse(root, event, { scopeId = 'default', autoPrepare = false } = {}) {
-  if (!event || event.hook_event_name !== 'PreToolUse' || !GUARDED_TOOLS.has(event.tool_name)) {
-    return null;
-  }
+  if (!event || event.hook_event_name !== 'PreToolUse') return null;
   const rootPath = resolve(root);
   const scope = normalizedScope(scopeId);
   try {
+    if (!GUARDED_TOOLS.has(event.tool_name)) return uncoveredHook(rootPath, scope, event);
     const target = targetFor(rootPath, event);
     if (!target.ok) {
       return {
@@ -50,7 +51,8 @@ export async function claudePreToolUse(root, event, { scopeId = 'default', autoP
       };
     }
     const { path } = target;
-    let verdict = await gateProject(rootPath, { scopeId: scope, tool: 'write', path });
+    const observe = () => toolEdits(rootPath, event.tool_name.toLowerCase(), event.tool_input, [path]);
+    let verdict = await gateProject(rootPath, { scopeId: scope, tool: 'write', path }, { observe });
     if (verdict.allowed) return { block: false, code: null, reason: null };
     if (verdict.code === 'ARTIFACT_REQUIRED' && Array.isArray(verdict.decisionIds)) {
       let ledger = await readLedger(rootPath);
@@ -61,7 +63,7 @@ export async function claudePreToolUse(root, event, { scopeId = 'default', autoP
         const operationId = operationIdFor(event);
         if (!artifact && operationId && decision?.status === 'committed' &&
             decision.paths?.length === 1 && pathKey(decision.paths[0]) === pathKey(path)) {
-          await artifactOperation(rootPath, { id: decisionId, operationId, phase: 'prepare' });
+          await artifactOperation(rootPath, { id: decisionId, operationId, phase: 'prepare', expectedRevision: verdict.revision });
           ledger = await readLedger(rootPath);
         }
       }
@@ -70,7 +72,7 @@ export async function claudePreToolUse(root, event, { scopeId = 'default', autoP
         if (artifact?.status !== 'prepared') continue;
         const checked = await gateProject(rootPath, {
           scopeId: scope, tool: 'write', path, operationId: artifact.id,
-        });
+        }, { observe });
         if (checked.allowed) return { block: false, code: null, reason: null };
         verdict = checked;
       }

@@ -269,3 +269,53 @@ test('a folded or filtered fork stays reachable, preserving input but never an o
   assert.deepEqual(calls, ['snapshot', 'snapshot']);
   assert.equal((await readLedger(root)).revision, model.revision);
 });
+
+test('workbench separates registration, failed assertions, current verification and later drift', async t => {
+  const { choose, op } = await import('../scripts/fixture.js');
+  const { buildWorkbenchSnapshot } = await import('../src/hosts/dsh/workbench.js');
+  const agents = new Map(), call = host(agents);
+  const checks = [{ id: 'shape', kind: 'test', test: 'json-equals', path: 'a.json', keys: ['v'], expected: 2 }];
+  const snapshot = async sessionId => (await call('snapshot', { sessionId })).value.decisions[0];
+  for (const name of ['failed', 'passed', 'none']) {
+    const root = await setup(t);
+    agents.set(name, session(name, root));
+    const id = await choose(root, { paths: ['a.json'] });
+    await op(root, id, 'prepare', { checks: name === 'none' ? [] : checks });
+    await writeFile(join(root, 'a.json'), name === 'failed' ? '{"v":"2"}' : '{"v":2}');
+    await op(root, id, 'record');
+    const ledger = await readLedger(root);
+    const saved = buildWorkbenchSnapshot(ledger).decisions[0];
+    const current = await snapshot(name);
+    assert.equal(current.artifactStatus, 'recorded');
+    assert.equal(saved.verification.verified, false);
+    assert.equal(current.verification.checkCount, name === 'none' ? 0 : 1);
+    if (name === 'failed') {
+      assert.equal(saved.verification.status, 'check-failed');
+      assert.equal(current.verification.problem, 'CHECK_FAILED');
+      assert.equal(current.verification.failures[0].id, 'shape');
+      assert.equal(current.verification.failures[0].code, 'EVIDENCE_STALE');
+      assert.ok(!JSON.stringify(current.verification).includes('expected'));
+      const client = await loadClient(call);
+      let ui;
+      await act(async () => { ui = Renderer.create(client(name)); });
+      try {
+        const details = () => ui.root.findAllByType('button').find(b => b.children.includes('查看核验详情'));
+        for (let i = 0; i < 100 && !details(); i++) await act(async () => { await delay(30); });
+        assert.ok(details());
+        act(() => details().props.onClick());
+        const content = JSON.stringify(ui.toJSON());
+        for (const s of ['产物检查失败', '文件记录 · 已登记', 'shape', 'JSON 格式', 'EVIDENCE_STALE']) assert.ok(content.includes(s), s);
+      } finally {
+        act(() => ui.unmount());
+      }
+    } else {
+      assert.equal(saved.verification.status, 'unchecked');
+      assert.equal(current.verification.verified, true);
+      await writeFile(join(root, 'a.json'), '{"v":3}');
+      const drift = await snapshot(name);
+      assert.equal(drift.verification.status, 'drift');
+      assert.equal(drift.verification.problem, 'ARTIFACT_DRIFT');
+    }
+    assert.deepEqual(await readLedger(root), ledger);
+  }
+});

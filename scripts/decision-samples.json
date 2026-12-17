@@ -1,0 +1,14 @@
+[
+  {"id":"case-1","ask":true,"label":"展望","from":"乐观情景、机构投资者","to":"悲观情景、个人投资者","outcome":"全文结论从扩张转为收缩，可能影响个人投资者判断"},
+  {"id":"case-2","ask":true,"label":"数据范围","from":"保留全部记录","to":"仅纳入完成付款的记录","outcome":"样本减少，原始转化率将改变"},
+  {"id":"case-3","ask":true,"label":"存储","from":"日志保存七天","to":"日志永久保存","outcome":"日志不再清理"},
+  {"id":"case-4","ask":true,"label":"单据","from":"每笔订单单独开票","to":"按月合并开票","outcome":"客户收到的发票数量将减少"},
+  {"id":"case-5","ask":true,"label":"读者","from":"面向成年读者","to":"改为儿童视角","outcome":"目标读者改变"},
+  {"id":"case-6","ask":true,"label":"发布细则","from":"内部可见","to":"默认开启公开访问","outcome":"任何人均可查看报告"},
+  {"id":"case-7","ask":false,"label":"缩进","from":"默认启用本地索引","to":"  默认启用本地索引  ","outcome":"正文缩进统一"},
+  {"id":"case-8","ask":false,"label":"错别字","from":"本周工做记录","to":"本周工作记录","outcome":"纠正错字"},
+  {"id":"case-9","ask":false,"label":"标点","from":"今日更新","to":"今日更新。","outcome":"只补句号"},
+  {"id":"case-10","ask":false,"label":"标点","from":"隐私说明","to":"隐私说明。","outcome":"只补句号"},
+  {"id":"case-11","ask":false,"label":"标题格式","from":"统计口径","to":"**统计口径**","outcome":"只给标题加粗"},
+  {"id":"case-12","ask":false,"label":"空行","from":"版本记录","to":"版本记录\n","outcome":"补齐文末换行"}
+]

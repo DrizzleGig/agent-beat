@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,16 +66,25 @@ test('the packaged Skill names the tested tools and keeps the human-only boundar
   assert.match(skill, /No tool accepts a different root/i);
 });
 
-test('npm pack contains the entry points, Skill and docs but no tests, handoff or private data', { timeout: 60000 }, async () => {
+test('npm pack contains the entry points, Skill and docs but no tests, handoff or private data', { timeout: 60000 }, async t => {
   const npmCli = process.env.npm_execpath
     ?? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   assert.equal(existsSync(npmCli), true, 'the test needs the npm CLI script');
-  const packed = spawnSync(process.execPath, [npmCli, 'pack', '--dry-run', '--ignore-scripts', '--json'], {
-    cwd: ROOT, encoding: 'utf8', timeout: 55000,
-    env: { ...process.env, npm_config_update_notifier: 'false' },
-  });
-  assert.equal(packed.status, 0, packed.stderr);
-  const [info] = JSON.parse(packed.stdout);
+  const cache = await mkdtemp(join(tmpdir(), 'agent-beat-pack-cache-'));
+  t.after(() => rm(cache, { recursive: true, force: true }));
+  const start = performance.now();
+  let stdout;
+  try {
+    ({ stdout } = await promisify(execFile)(process.execPath, [
+      npmCli, 'pack', '--dry-run', '--ignore-scripts', '--json', '--offline', '--cache', cache,
+    ], { cwd: ROOT, encoding: 'utf8', timeout: 55000, windowsHide: true, signal: t.signal,
+      env: { ...process.env, npm_config_update_notifier: 'false' } }));
+  } catch (error) {
+    t.diagnostic(JSON.stringify({ elapsedMs: Math.round(performance.now() - start),
+      code: error.code, signal: error.signal, killed: error.killed }));
+    throw error;
+  }
+  const [info] = JSON.parse(stdout);
   const paths = info.files.map(file => file.path);
   for (const expected of [
     'package.json', 'README.md', 'LICENSE',

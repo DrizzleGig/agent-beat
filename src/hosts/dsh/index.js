@@ -10,8 +10,11 @@
 // through the independent terminal (or another trusted human entry point).
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { fail } from '../../core/errors.js';
 import { digest } from '../../core/snapshots.js';
-import { checkBaseline, fileVersions, observeEdit, messageChoices, createSuggestions, publicText } from './observation.js';
+import { checkBaseline, fileVersions, toolEdits } from '../write-observation.js';
+import { denyUncovered, mayWrite } from '../uncovered.js';
+import { messageChoices, createSuggestions, publicText } from './observation.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { artifactFor, artifactOperation } from '../../core/artifacts.js';
 import { gateProject, verifyDecision } from '../../core/decisions.js';
@@ -32,16 +35,6 @@ import { registerWorkbench } from './workbench.js';
 export const inject = ['tools'];
 
 const DEFAULT_TOOLS = ['write', 'edit', 'apply_patch'];
-// Known DSH tools that may write through a shell, a persistent terminal, a
-// program, a workflow or an alternate editor. They cannot be parsed as exact
-// file targets here. `blockUncoveredWrites` is an opt-in conservative fence:
-// inside an agent-beat project these calls are refused instead of silently
-// bypassing the write gate. It is a named-list boundary, not an OS sandbox.
-const UNCOVERED_WRITE_TOOLS = Object.freeze(new Set([
-  'pwsh', 'pwsh_persistent', 'bash', 'bash_persistent',
-  'terminal_open', 'terminal_send', 'terminal_signal', 'terminal_close',
-  'workflow', 'run_code', 'str_replace_editor',
-]));
 
 function normalizeConfig(config = {}) {
   const tools = Array.isArray(config.guardTools)
@@ -98,7 +91,7 @@ export function createHostAdapter(ctx, config = {}) {
   const options = normalizeConfig(config);
   const claims = new WeakMap();
   const leases = new Map();
-  const ownerId = randomUUID();
+  const releases = new WeakMap();
   const suggestions = createSuggestions();
   const prompts = new WeakMap();
 
@@ -134,14 +127,19 @@ export function createHostAdapter(ctx, config = {}) {
   }
   const fingerprint = exec => createHash('sha256').update(JSON.stringify([exec.name, exec.arguments])).digest('hex');
 
-  async function releaseLease(exec, claim = claims.get(exec)) {
+  // The guard cannot await I/O. Keep a completion for the denied execution
+  // and retain ownership until the durable release (including unlock) ends.
+  function releaseLease(exec, claim = claims.get(exec)) {
     if (!claim?.operationId) return;
-    if (leases.get(claim.operationId) === exec) leases.delete(claim.operationId);
-    try {
-      await releaseDshArtifactLease(claim.root, { operationId: claim.operationId, ownerId });
-    } catch {
-      // A lease left behind is reclaimable by TTL / dead-pid recovery.
-    }
+    if (releases.has(exec)) return releases.get(exec);
+    const { root, operationId, ownerId } = claim;
+    const done = releaseDshArtifactLease(root, { operationId, ownerId })
+      .catch(error => ({ released: false, code: safeCode(error) }))
+      .finally(() => {
+        if (leases.get(operationId) === exec) leases.delete(operationId);
+      });
+    releases.set(exec, done);
+    return done;
   }
 
   function service(name) {
@@ -308,8 +306,19 @@ export function createHostAdapter(ctx, config = {}) {
   }
 
   function blockedUncovered(exec) {
-    if (!options.blockUncoveredWrites || !UNCOVERED_WRITE_TOOLS.has(exec.name)) return false;
-    return Boolean(projectFor(exec));
+    if (!mayWrite(exec.name, exec.arguments)) return false;
+    const project = projectFor(exec);
+    if (!project) return false;
+    try {
+      return denyUncovered(project.root, options.scopeId, exec.name, options.blockUncoveredWrites);
+    } catch {
+      return true;
+    }
+  }
+
+  function observe(root, exec, targets) {
+    const paths = targets.structured?.map(op => op.path) ?? targets.paths;
+    return toolEdits(root, exec.name, exec.arguments ?? {}, paths);
   }
 
   function isMcpPlan(exec) {
@@ -367,7 +376,7 @@ export function createHostAdapter(ctx, config = {}) {
   async function preExecute(exec, next) {
     if (!guarded(exec)) {
       if (blockedUncovered(exec)) {
-        return denial('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，当前 profile 的 blockUncoveredWrites 已拒绝');
+        return denial('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，逐项确认或严格工具保护已拒绝');
       }
       return next();
     }
@@ -390,19 +399,24 @@ export function createHostAdapter(ctx, config = {}) {
     }
     if (!targets) return denial('INVALID_INPUT', SAFE_MESSAGES.INVALID_INPUT);
     const gateInput = gateInputFor(targets);
+    const signature = fingerprint(exec);
 
-    let verdict, current, versions;
+    let verdict, current, versions, observed;
     try {
       current = await readLedger(project.root);
-      verdict = await gateProject(project.root, { scopeId: options.scopeId, ...gateInput }, { ledger: current });
-      if (verdict.allowed) {
-        versions = fileVersions(project.root, targets.paths);
-        const signals = observeEdit(project.root, exec, targets.paths);
-        if (signals.length) {
-          suggestions.add(exec.agent?.session, current, [{ scopeId: options.scopeId, paths: targets.paths, signals }]);
-          return denial('DECISION_REQUIRED', '发现尚未登记的取舍（' + signals.map(s => s.label).join('、') +
-            '）。先用 beat_plan 提交实际备选、依据和目标，等待决定后再执行。');
-        }
+      verdict = await gateProject(project.root, { scopeId: options.scopeId, ...gateInput }, {
+        ledger: current, observe: () => {
+          versions = fileVersions(project.root, targets.paths);
+          observed = observe(project.root, exec, targets);
+          return observed;
+        },
+      });
+      if (verdict.signals?.length) {
+        suggestions.add(exec.agent?.session, current, [{
+          scopeId: options.scopeId, paths: targets.paths, signals: verdict.signals,
+          editHash: digest(JSON.stringify(observed.map(e => [e.path, e.before, e.after, !!e.multiple]))),
+        }]);
+        return denial(verdict.code, verdict.message, verdict.decisionIds);
       }
     } catch (error) {
       return denialFromError(error);
@@ -410,8 +424,8 @@ export function createHostAdapter(ctx, config = {}) {
     if (verdict.allowed) {
       claims.set(exec, {
         root: project.root, scopeId: options.scopeId, decisionId: null, operationId: null,
-        tool: exec.name, gateInput, paths: targets.paths, cwd: project.cwd,
-        revision: verdict.revision, signature: fingerprint(exec), projectId: current.project.id, versions,
+        tool: exec.name, gateInput, targets, paths: targets.paths, cwd: project.cwd,
+        revision: verdict.revision, signature, projectId: current.project.id, versions,
       });
       return next();
     }
@@ -446,18 +460,21 @@ export function createHostAdapter(ctx, config = {}) {
       }
       const checked = await gateProject(project.root, {
         scopeId: options.scopeId, tool: 'write', paths: targets.paths, operationId,
-      });
+      }, { observe: () => observe(project.root, exec, targets) });
       if (!checked.allowed) return denialFromVerdict(checked);
       const owner = leases.get(operationId);
       if (owner && owner !== exec) {
-        if (owner.signal?.aborted) leases.delete(operationId);
+        if (releases.has(owner)) await releases.get(owner);
+        else if (owner.signal?.aborted) await releaseLease(owner);
         else return denial('ARTIFACT_CONFLICT', '该写前快照正被另一个 DSH 调用使用');
       }
+      // A delayed release must never remove a new attempt's lease.
+      const ownerId = randomUUID();
       await claimDshArtifactLease(project.root, { operationId, ownerId });
       claims.set(exec, {
-        root: project.root, scopeId: options.scopeId, decisionId, operationId,
-        tool: exec.name, gateInput, paths: targets.paths, cwd: project.cwd,
-        revision: checked.revision, signature: fingerprint(exec), projectId: ledger.project.id,
+        root: project.root, scopeId: options.scopeId, decisionId, operationId, ownerId,
+        tool: exec.name, gateInput, targets, paths: targets.paths, cwd: project.cwd,
+        revision: checked.revision, signature, projectId: ledger.project.id,
       });
       leases.set(operationId, exec);
       return next();
@@ -475,7 +492,7 @@ export function createHostAdapter(ctx, config = {}) {
     }
     if (!guarded(exec)) {
       if (blockedUncovered(exec)) {
-        return reasonText('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，当前 profile 的 blockUncoveredWrites 已拒绝');
+        return reasonText('UNSUPPORTED_TOOL', '该工具可能通过未覆盖的路径写入，逐项确认或严格工具保护已拒绝');
       }
       return undefined;
     }
@@ -499,16 +516,20 @@ export function createHostAdapter(ctx, config = {}) {
         if (foreignHost(exec) || claim.signature !== fingerprint(exec)) return deny(reasonText('OPERATION_MISMATCH'));
         const ledger = readLedgerSync(claim.root);
         if (ledger.project.id !== claim.projectId) return deny(reasonText('PROJECT_CHANGED'));
-        verdict = evaluateSync(claim.root, { scopeId: options.scopeId, ...claim.gateInput }, ledger);
-        if (verdict.allowed && !claim.operationId && claim.versions !== fileVersions(claim.root, claim.paths)) {
-          return deny(reasonText('ARTIFACT_DRIFT', SAFE_MESSAGES.ARTIFACT_DRIFT));
-        }
+        verdict = evaluateSync(claim.root, { scopeId: options.scopeId, ...claim.gateInput }, ledger, () => {
+          if (claim.operationId) {
+            const artifact = ledger.artifacts.find(a => a.id === claim.operationId && a.status === 'prepared');
+            if (artifact) checkBaseline(claim.root, artifact.files);
+          } else if (claim.versions !== fileVersions(claim.root, claim.paths)) {
+            fail('ARTIFACT_DRIFT', SAFE_MESSAGES.ARTIFACT_DRIFT);
+          }
+          return observe(claim.root, exec, claim.targets);
+        });
         if (claim.operationId && claim.scopeId === options.scopeId && claim.revision === verdict.revision &&
             verdict.code === 'ARTIFACT_REQUIRED' && verdict.decisionIds.includes(claim.decisionId)) {
           const artifact = ledger.artifacts.find(a => a.id === claim.operationId && a.status === 'prepared' &&
             a.decisionId === claim.decisionId);
           if (!artifact || leases.get(claim.operationId) !== exec) return deny(reasonText('OPERATION_MISMATCH'));
-          checkBaseline(claim.root, artifact.files);
           return undefined;
         }
       } catch (error) {
@@ -528,10 +549,8 @@ export function createHostAdapter(ctx, config = {}) {
     let verdict;
     try {
       const ledger = readLedgerSync(project.root);
-      verdict = evaluateSync(project.root, { scopeId: options.scopeId, ...gateInputFor(targets) }, ledger);
-      if (verdict.allowed && observeEdit(project.root, exec, targets.paths).length) {
-        return reasonText('DECISION_REQUIRED', '请先用 beat_plan 记录取舍');
-      }
+      verdict = evaluateSync(project.root, { scopeId: options.scopeId, ...gateInputFor(targets) }, ledger,
+        () => observe(project.root, exec, targets));
     } catch (error) {
       const code = safeCode(error);
       return reasonText(code, SAFE_MESSAGES[code]);
@@ -623,7 +642,8 @@ export function createHostAdapter(ctx, config = {}) {
     return next();
   }
 
-  return { options, preExecute, guard, postExecute, projectForAgent, suggestions, onSessionEvent };
+  return { options, preExecute, guard, postExecute, projectForAgent, suggestions, onSessionEvent,
+    waitForRelease: exec => releases.get(exec) };
 }
 
 export function apply(ctx, config = {}) {

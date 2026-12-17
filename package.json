@@ -1,6 +1,6 @@
 {
   "name": "agent-beat",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Local decision history, human review and risk-based checks for AI agents.",
   "author": "DrizzleGig",
   "license": "MIT",
@@ -59,8 +59,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test",
+    "test": "node --test --test-concurrency=4",
     "check": "node scripts/check.js",
+    "evaluate:decisions": "node scripts/evaluate-decisions.js",
     "git-metadata:check": "node scripts/git-metadata-guard.js check",
     "git-metadata:snapshot": "node scripts/git-metadata-guard.js snapshot",
     "git-metadata:repair": "node scripts/git-metadata-guard.js repair",

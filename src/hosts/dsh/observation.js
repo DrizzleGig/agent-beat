@@ -1,76 +1,11 @@
-// Synchronous last check for DSH tools. Do not follow links or claim an
-// editor lock. A host with conditional writes should also bind the file version.
 import { randomUUID } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { projectPathSync } from '../../core/paths.js';
-import { MAX_FILE_BYTES, sameImage } from '../../core/timeline.js';
 import { digest } from '../../core/snapshots.js';
-import { fail } from '../../core/errors.js';
 import { choiceSignals } from '../../core/discovery.js';
-
-function inspect(root, path, optional = false) {
-  const { info, absolute } = projectPathSync(root, path, { evidence: true });
-  if (!info) return { image: { existed: false, size: 0, hash: null, mode: null }, bytes: null };
-  if (optional && info.size > MAX_FILE_BYTES) return null;
-  if (!info.isFile() || info.size > MAX_FILE_BYTES) fail('ARTIFACT_DRIFT', '无法核实文件基线');
-  const fd = openSync(absolute, 'r');
-  try {
-    const stable = stat => ['dev', 'ino', 'size', 'ctimeMs', 'mtimeMs', 'mode', 'nlink'].every(k => stat?.[k] === info[k]);
-    if (!stable(fstatSync(fd))) fail('ARTIFACT_DRIFT', '文件已改变');
-    const bytes = Buffer.alloc(info.size);
-    for (let offset = 0; offset < bytes.length;) {
-      const n = readSync(fd, bytes, offset, bytes.length - offset, offset);
-      if (!n) fail('ARTIFACT_DRIFT', '文件已改变');
-      offset += n;
-    }
-    if (!stable(fstatSync(fd)) || !stable(projectPathSync(root, path).info)) fail('ARTIFACT_DRIFT', '文件已改变');
-    return { image: { existed: true, size: bytes.length, hash: digest(bytes), mode: info.mode & 0o777 }, bytes };
-  } finally { closeSync(fd); }
-}
-
-export function checkBaseline(root, files) {
-  for (const file of files) {
-    if (!sameImage(inspect(root, file.path).image, file.before)) fail('ARTIFACT_DRIFT', '写前版本已变化');
-  }
-}
-
-// Ordinary work does not generate a ledger entry. Keep only stat metadata
-// until the last guard, so a concurrent change also stops an untracked edit.
-export function fileVersions(root, paths) {
-  return JSON.stringify(paths.map(path => {
-    const { info } = projectPathSync(root, path);
-    return info && [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, info.mode, info.nlink];
-  }));
-}
-
-// Inspect only changed lines, ignoring indentation and unchanged context.
-// Do this per file: removing a default from A and adding it to B is a choice.
-function changedLines(before, after) {
-  const compact = s => s.replace(/\s+/g, '');
-  const existing = new Set(before.map(compact)), incoming = new Set(after.map(compact));
-  return [...after.filter(line => !existing.has(compact(line))),
-    ...before.filter(line => !incoming.has(compact(line)))].join('\n');
-}
+import { reviewEdits } from '../../core/edit-review.js';
+import { toolEdits } from '../write-observation.js';
 
 export function observeEdit(root, exec, paths) {
-  const args = exec.arguments ?? {};
-  let text = '';
-  if (exec.name === 'apply_patch') {
-    const files = (args.input ?? '').split(/^\*\*\* (?:Update|Add|Delete) File: /m);
-    text = files.map(file => {
-      const lines = file.split(/\r?\n/).slice(1);
-      const changed = prefix => lines.filter(line => line.startsWith(prefix)).map(line => line.slice(1));
-      return changedLines(changed('-'), changed('+'));
-    }).join('\n');
-  } else if (exec.name === 'edit') {
-    const old = args.old_string ?? '', next = args.new_string ?? '';
-    if (typeof next === 'string' && typeof old === 'string') text = changedLines(old.split(/\r?\n/), next.split(/\r?\n/));
-  } else if (exec.name === 'write' && typeof args.content === 'string') {
-    const prior = inspect(root, paths[0], true);
-    if (!prior) return [];
-    text = changedLines((prior.bytes?.toString('utf8') ?? '').split(/\r?\n/), args.content.split(/\r?\n/));
-  }
-  return choiceSignals(text, paths);
+  return reviewEdits(toolEdits(root, exec.name, exec.arguments ?? {}, paths));
 }
 
 // DSH uses user/message for both human text and runtime context. Only these
@@ -133,7 +68,7 @@ export function createSuggestions() {
   }
   function add(session, ledger, batch) {
     if (!session?.id || !batch.length) return;
-    const key = hint => JSON.stringify([hint.scopeId, hint.quote, hint.paths]);
+    const key = hint => JSON.stringify([hint.scopeId, hint.quote, hint.paths, hint.editHash]);
     const prior = list(session, ledger);
     const present = new Set(prior.map(key));
     const additions = batch.filter(item => !present.has(key(item))).map(item => ({ ...item, id: randomUUID() }));

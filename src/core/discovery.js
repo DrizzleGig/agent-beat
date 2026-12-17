@@ -22,16 +22,56 @@ export function choiceSignals(value, paths = []) {
   return signals;
 }
 
+// Whitelist a narrow set of presentation-only edits to plain prose. Never
+// collapse whitespace inside words, code, data, lists or indented code blocks.
+export function presentationOnly(before, after, path) {
+  if (typeof before !== 'string' || typeof after !== 'string' || !/\.(?:txt|md)$/i.test(path)) return false;
+  if (before === after) return true;
+  const normalize = text => {
+    const plain = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
+    if (!plain || /[\n\r\t`<>{}[\]\\|]|^ {4}/.test(plain)) return null;
+    let value = plain.trim();
+    if (/\.md$/i.test(path)) value = value.replace(/^\*\*([^*]+)\*\*$/, '$1');
+    return /^[\p{L}\p{M}][\p{L}\p{M} ，、。]*$/u.test(value) ? value.replace(/。$/, '') : null;
+  };
+  const left = normalize(before);
+  return left !== null && left === normalize(after);
+}
+
+const styleKey = /^(?:tone|font|fontSize|typography|emphasis|alignment|indentation|spacing|typestyle|字号|字体|缩进|语气)$/i;
+const styleValue = /^(?:plain|clear|casual|formal|neutral|bold|normal|italic|left|center|right|regular|serif|sans-serif|清晰|平实|正式|居中|左对齐|右对齐)$/i;
+const localOutcome = /^(?:只|仅)?(?:调整|统一|补齐|补|修改|给|移除|增加)?(?:正文|文末|段落|标题|行首|行末)?(?:的)?(?:排版|字号|字体|缩进|行距|标点|句号|换行|加粗|对齐)(?:统一|调整|不变)?[。.]?$|^formatting only[.]?$/i;
+
+function localChange(c, paths) {
+  if (paths?.length !== 1 || !/\.(?:md|txt)$/i.test(paths[0])) return false;
+  if (presentationOnly(c.from, c.to, paths[0])) return true;
+  return styleKey.test(c.key) && [c.from, c.to].every(value => typeof value === 'string' && styleValue.test(value));
+}
+
 export function assessProposal(d) {
   const options = d.options ?? [];
-  const text = [d.title, d.question, ...options.flatMap(o => [o.label, o.action, o.recommendationReason,
-    ...(o.outcomes ?? []), ...(o.risks ?? []), ...(o.costs ?? []),
-    ...(o.changes ?? []).map(c => c.key + ' = ' + c.to)])].join('\n');
-  const reasons = choiceSignals(text, d.paths).map(s => '涉及' + s.label);
   const changes = options.flatMap(o => o.changes ?? []);
   const fields = [...new Set(changes.map(c => c.entity + '.' + c.key))];
+  const uncertain = changes.filter(c => !localChange(c, d.paths));
+  const outcomes = options.flatMap(o => o.outcomes ?? []).filter(s => !localOutcome.test(s.trim()));
+  const descriptions = [d.title, d.question, ...options.flatMap(o => [o.label, o.action, o.recommendationReason,
+    ...(o.risks ?? []), ...(o.costs ?? [])]), ...outcomes,
+    ...fields, ...uncertain.flatMap(c => [String(c.from), String(c.to)])];
+  const text = descriptions.filter(Boolean).join('\n');
+  const reasons = choiceSignals(text, d.paths).map(s => '涉及' + s.label);
   if (fields.length > 1) reasons.push('同时影响 ' + fields.slice(0, 4).join('、'));
   if ((d.paths?.length ?? 0) > 1) reasons.push('关联 ' + d.paths.length + ' 个目标文件');
+  if (/(?:全文|全部记录|全局|结论|展望|情景|scenario|conclusion|project.wide|all records)/i.test(text)) {
+    reasons.push('影响范围可能涉及整体结果或结论');
+  }
+  if (/(?:受众|读者|投资者|客户|用户群|面向|audience|readers?|customers?|investors?)/i.test(text)) {
+    reasons.push('可能改变结果面向或影响的人群');
+  }
+  if (/(?:永久|不可逆|无法撤回|对外发布|不可恢复|irreversible|permanent|cannot be undone)/i.test(text)) {
+    reasons.push('文件回退可能无法消除这项影响');
+  }
+  if (outcomes.length) reasons.push('尚未确认预计影响仅限于局部排版或表达');
+  if (uncertain.length && !reasons.length) reasons.push('无法确认变更范围和可逆性，需由你判断');
   for (const opt of options) {
     for (const [field, name] of [['costs', '代价'], ['risks', '风险'], ['obligations', '待办']]) {
       const item = opt[field]?.[0];

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { fail } from '../../core/errors.js';
 import { changeView, draftView } from '../../core/views.js';
 import { parentsOf, resumeContext } from '../../core/graph.js';
+import { compileLedgerContext } from '../../core/compile.js';
 import { planDecision } from '../../core/decisions.js';
 import { reviewRevert } from '../../core/rollback.js';
 import { readDshAnchors, previewDshBranch, recordDshCreationAnchor } from './anchors.js';
@@ -57,12 +58,33 @@ function evidenceView(item) {
   };
 }
 
-export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId = '', anchors, branches = [], hints = [] } = {}) {
+// Registration and verification are independent. A pure snapshot can report
+// saved failures but must not turn a past success into a current verification.
+function verificationView(artifact, current) {
+  if (artifact?.status !== 'recorded') return null;
+  const checks = artifact.checks ?? [];
+  const failures = (artifact.results ?? []).filter(r => r.failed).map(result => {
+    const spec = checks.find(c => c.id === result.id);
+    const reason = spec?.test === 'json-equals' ? 'JSON 格式、字段或值不符合约定'
+      : spec?.command === 'node-check' ? 'Node 语法检查未通过或超时' : '文件或引文不符合约定';
+    return { id: result.id, code: safeCode(result), path: spec?.path ?? spec?.uri, reason };
+  });
+  const problem = current?.problem ? safeCode({ code: current.problem }) : failures.length ? 'CHECK_FAILED' : null;
+  const verified = !problem && current?.verified === true;
+  return {
+    status: problem === 'ARTIFACT_DRIFT' ? 'drift' : failures.length ? 'check-failed'
+      : problem ? 'unverified' : verified ? 'verified' : 'unchecked',
+    verified, problem, checkCount: checks.length, failures,
+  };
+}
+
+export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId = '', anchors, branches = [], hints = [], outputs = [] } = {}) {
   const scopes = ledger.scopes.map(scope => ({ id: scope.id, title: scope.title ?? null, status: scope.status }));
   if (!scopes.some(scope => scope.id === scopeId)) fail('NO_ACTIVE_SCOPE', '不存在的范围');
   const effectiveScope = scopeId;
   const suggestions = hints.filter(h => h.scopeId === scopeId);
   const decisions = ledger.decisions.filter(d => d.scopeId === scopeId);
+  const byOperation = new Map(outputs.map(o => [o.operationId, o]));
   const ids = new Set(decisions.map(d => d.id));
   const facts = ledger.facts.filter(f => ids.has(f.sourceDecision) && f.status === 'active');
   const obligations = ledger.obligations.filter(o => ids.has(o.sourceDecision) && o.status === 'open');
@@ -126,6 +148,7 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
 
         paths: [...(decision.paths ?? [])],
         artifactStatus: artifact?.status ?? null,
+        verification: verificationView(artifact, byOperation.get(artifact?.id)),
         point: classifyDecisionPoint(decision),
         handoff: handoffView(ledger, decision),
         files: (artifact?.files ?? []).map(file => ({
@@ -237,8 +260,9 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   if (method === 'snapshot') {
     const anchors = await readDshAnchors(root, { ledger });
     const { branches } = await readDshBranches(root, { ledger });
+    const { outputs } = await compileLedgerContext(root, ledger, { scopeId });
     return { initialized: true, ...buildWorkbenchSnapshot(ledger, {
-      sessionId, scopeId, anchors, branches, hints,
+      sessionId, scopeId, anchors, branches, hints, outputs,
     }) };
   }
   const { expectedRevision, decisionId: id } = payload;

@@ -1,4 +1,6 @@
 // Risk classification and the Phase 0 gate. No I/O.
+import { reviewEdits } from './edit-review.js';
+import { getParticipationMode } from './decision-points.js';
 import { fail } from './errors.js';
 import { pathKey } from './paths.js';
 import { describeOperation, pathRisk } from '../domains/code/operations.js';
@@ -112,7 +114,43 @@ function matchName(pattern, name) {
   return i === pattern.length;
 }
 
-export function evaluateGate({ ledger, scopeId = 'default', tool = null, path = null, paths, operation }) {
+// A statement may name a file, but it never grants permission to write it.
+// Only bind a pending discussion to a named target in the same scope.
+function mentionsTarget(decision, paths) {
+  const text = pathKey([decision.title, decision.question, ...decision.evidence.map(e => e.quote)]
+    .filter(Boolean).join('\n').replaceAll('\\', '/'));
+  return paths.some(path => {
+    const name = pathKey(path).split('/').at(-1);
+    if (!name.includes('.')) return false;
+    let start = 0;
+    while ((start = text.indexOf(name, start)) >= 0) {
+      const end = start + name.length;
+      if (!/[\w.-]/.test(text[start - 1] ?? '') && !/^(?:[\w-]|\.\w)/.test(text.slice(end, end + 2))) return true;
+      start = end;
+    }
+    return false;
+  });
+}
+
+// Path checks always win. Only host adapters can provide an observation,
+// never the arguments of a model-facing gate request.
+export function evaluateGate(input) {
+  const verdict = evaluatePaths(input);
+  if (input.operation?.type !== 'write' || (!verdict.allowed && verdict.code !== 'ARTIFACT_REQUIRED')) return verdict;
+  const { ledger, observe } = input;
+  const mode = getParticipationMode(ledger, verdict.scopeId);
+  if (!observe && (!verdict.allowed || mode === 'auto')) return verdict;
+  const decision = verdict.decisionIds.length === 1
+    ? ledger.decisions.find(d => d.id === verdict.decisionIds[0] && d.scopeId === verdict.scopeId) : null;
+  if (!verdict.allowed && (!decision || ledger.artifacts.some(a =>
+    a.decisionId === decision.id && a.status === 'recorded'))) return verdict;
+  const signals = reviewEdits(observe?.(), { mode, decision });
+  if (!signals.length) return verdict;
+  return { ...verdict, allowed: false, code: 'DECISION_REQUIRED', action: 'ask', signals,
+    message: '写入已暂停。' + signals.map(s => s.label).join('、') + '。请用 beat_plan 提交取舍和目标，或仅应用已选方案的 from → to 差分。' };
+}
+
+function evaluatePaths({ ledger, scopeId = 'default', tool = null, path = null, paths, operation }) {
   const scope = ledger.scopes.find(item => item.id === scopeId);
   if (!scope) fail('NO_ACTIVE_SCOPE', `scope 不存在 ${scopeId}`);
   const op = operation ?? describeOperation({ tool, path, paths });
@@ -134,9 +172,15 @@ export function evaluateGate({ ledger, scopeId = 'default', tool = null, path = 
   const protectedWrite = op.paths.some(file => globs.some(glob => matches(glob, file)));
   const touched = new Set(op.paths.map(pathKey));
   const overlaps = d => d.paths?.some(file => touched.has(pathKey(file)));
-  const pending = ledger.decisions.filter(d => OPEN_DECISION_STATUSES.includes(d.status) &&
-    (op.type === 'summary' ? d.scopeId === scopeId : (d.paths?.length ? overlaps(d) :
-      protectedWrite && !d.evidence?.some(e => e.kind === 'statement'))));
+  const pending = ledger.decisions.filter(d => {
+    if (!OPEN_DECISION_STATUSES.includes(d.status)) return false;
+    if (op.type === 'summary') return d.scopeId === scopeId;
+    if (d.paths?.length) return overlaps(d);
+    if (d.evidence?.some(e => e.kind === 'statement')) {
+      return d.scopeId === scopeId && mentionsTarget(d, op.paths);
+    }
+    return protectedWrite;
+  });
   // Once a decision is pending, a mode switch cannot silently release its related writes.
   const blocking = pending.filter(d => ledger.schemaVersion >= 4 || (d.action ?? 'gate') === 'gate');
   info.advisoryDecisionIds = pending.filter(d => !blocking.includes(d)).map(d => d.id);

@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { setTimeout as delay } from 'node:timers/promises';
 import { readLockInfo } from '../src/core/lock.js';
 import { join } from 'node:path';
-import { apply } from '../src/hosts/dsh/index.js';
+import { apply, createHostAdapter } from '../src/hosts/dsh/index.js';
 import {
   artifactOperation, ledgerPath, planDecision, readLedger, verifyDecision,
 } from '../src/core/index.js';
@@ -835,20 +834,15 @@ test('an expired artifact lease is reclaimable by another owner', async t => {
 test('the last guard detects user edits between preparation and dispatch', async t => {
   const root = await setup(t);
   await choose(root);
-  const ctx = fakeContext(root);
-  apply(ctx, {});
+  const adapter = createHostAdapter(fakeContext(root));
   const exec = execFor('write', '接口.txt', 910);
-  assert.equal((await ctx.handlers['tools/pre-execute'](exec, allow)).kind, 'allow');
+  assert.equal((await adapter.preExecute(exec, allow)).kind, 'allow');
   assert.equal((await readDshAnchors(root)).leases.length, 1);
   await writeFile(join(root, '接口.txt'), '用户的其他编辑');
-  assert.match(ctx.guards[0](exec), /ARTIFACT_DRIFT/);
-  // The synchronous guard starts an asynchronous lease release. Wait for
-  // both the anchor update and the final lock unlink before fixture teardown.
-  const deadline = performance.now() + 5000;
-  while ((await readDshAnchors(root)).leases.length || await readLockInfo(root)) {
-    if (performance.now() >= deadline) assert.fail('Denied edit did not release its artifact lease and write lock');
-    await delay(10);
-  }
+  assert.match(adapter.guard(exec), /ARTIFACT_DRIFT/);
+  assert.deepEqual(await adapter.waitForRelease(exec), { released: true });
+  assert.equal((await readDshAnchors(root)).leases.length, 0);
+  assert.equal(await readLockInfo(root), null);
   assert.equal(await readFile(join(root, '接口.txt'), 'utf8'), '用户的其他编辑');
 });
 

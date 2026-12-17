@@ -91,3 +91,15 @@
 - **升级**。原有 v4 账本无需迁移。旧版 v1 至 v3 仍需先用 `agent-beat migrate --json` 查看升级预览。
 - **验证**。本地 302 项测试。隔离的 DSH Web 客户端使用本地模拟模型，文件改选和纯讨论分别通过 30 和 32 项检查，覆盖 360 像素宽的侧栏。
 - [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.7.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.7.0)
+
+## 13. 0.8.0 发布说明（2026-12-18）
+
+- DSH、Claude Code 和 Codex 的文件钩子共享写入检查。逐项确认和关键处询问会暂停无法对应已选差分或可识别排版调整的改动。待决讨论明确提到的文件也会受到保护。
+- 关键处询问会考虑预计结果、影响对象、范围与可逆性。影响不明的提案交给用户决定。已有自动授权的边界保持不变。
+- DSH 决策树会提示产物检查失败或文件发生变化。打开“结果与依据”可查看失败项和原因。文件登记、检查通过和没有设置额外检查分别展示。
+
+**升级**　运行 `npm install -g agent-beat@0.8.0`。已使用 v4 账本的项目无需迁移。v1 至 v3 项目先运行 `agent-beat migrate --json` 查看升级预览。
+
+**覆盖边界**　写入检查依赖宿主实际转发的事件。逐项确认会拒绝已转发的已知 shell 和未支持的写入请求。复杂实现和错字修正可能需要人工核对。自动模式仍可能遗漏缺少可见信号的取舍。
+
+详见[写入检查与产物核验](write-review.md) · [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.8.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.8.0)
