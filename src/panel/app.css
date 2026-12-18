@@ -21,6 +21,9 @@ span, h1, h2, h3, p, div, button, code { overflow-wrap: anywhere; }
 .mono, code { font-family: var(--mono); font-size: 13px; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
+.output-pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; margin: 5px 0; }
+.output-pair code { min-width: 0; padding: 6px; border-radius: 5px; white-space: pre-wrap; background: #fff0ed; }
+.output-pair code + code { background: var(--mint); }
 .frame { max-width: 1440px; margin: auto; padding: 0 4.6%; }
 .bar, .line, .inline, .heading { display: flex; align-items: center; gap: 12px; }
 .bar { height: 64px; background: #122e2b; color: #f9fffc; }

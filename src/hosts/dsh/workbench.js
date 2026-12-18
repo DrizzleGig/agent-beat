@@ -4,6 +4,7 @@ import { fail } from '../../core/errors.js';
 import { changeView, draftView } from '../../core/views.js';
 import { parentsOf, resumeContext } from '../../core/graph.js';
 import { compileLedgerContext } from '../../core/compile.js';
+import { compareBranch } from '../../core/compare.js';
 import { planDecision } from '../../core/decisions.js';
 import { reviewRevert } from '../../core/rollback.js';
 import { readDshAnchors, previewDshBranch, recordDshCreationAnchor } from './anchors.js';
@@ -14,7 +15,7 @@ import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
 import { bindProject } from '../../core/project.js';
 import { submitReviewedChoice } from '../../core/requests.js';
-import { OPEN_DECISION_STATUSES, SCHEMA_VERSION } from '../../core/schema.js';
+import { OPEN_DECISION_STATUSES, assertCurrentLedger } from '../../core/schema.js';
 import {
   classifyDecisionPoint, handoffView, participationView, setParticipationMode,
 } from '../../core/decision-points.js';
@@ -75,6 +76,7 @@ function verificationView(artifact, current) {
     status: problem === 'ARTIFACT_DRIFT' ? 'drift' : failures.length ? 'check-failed'
       : problem === 'OUTPUT_MISMATCH' ? 'unmatched' : problem ? 'unverified' : verified ? 'verified' : 'unchecked',
     verified, problem, checkCount: checks.length, failures,
+    ...(current?.history && { history: current.history }),
     ...((verified || problem === 'OUTPUT_MISMATCH') && current?.locations?.length
       ? { locations: current.locations } : {}),
   };
@@ -150,6 +152,7 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
 
         paths: [...(decision.paths ?? [])],
         artifactStatus: artifact?.status ?? null,
+        ...(artifact?.steps && { progress: byOperation.get(artifact.id)?.progress }),
         verification: verificationView(artifact, byOperation.get(artifact?.id)),
         point: classifyDecisionPoint(decision),
         handoff: handoffView(ledger, decision),
@@ -254,7 +257,7 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   }
   const { root } = await bindProject(project.root);
   const ledger = await readLedger(root);
-  if (ledger.schemaVersion !== SCHEMA_VERSION) fail('MIGRATION_REQUIRED', '请先升级账本');
+  assertCurrentLedger(ledger);
   const scopeId = method === 'snapshot' ? payload.scopeId ?? initialScope ?? 'default' : payload.scopeId;
   if (!ledger.scopes.some(s => s.id === scopeId)) fail('NO_ACTIVE_SCOPE', '需要有效范围');
   const hints = suggestions?.list(agent.session, ledger).filter(item => item.scopeId === scopeId) ?? [];
@@ -300,6 +303,7 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   }
   const decision = ledger.decisions.find(d => d.id === id && d.scopeId === scopeId);
   if (!decision) fail('DECISION_NOT_FOUND', '当前范围里没有该决定');
+  if (method === 'compare') return compareBranch(root, ledger, { id, scopeId, expectedRevision });
   if (method === 'preview') return branchPreview(ctx, root, agent, id, expectedRevision);
   if (method === 'branch') return branchApply(ctx, root, agent, payload, id, expectedRevision, signal);
   if (method === 'resume' || method === 'continue-draft') {

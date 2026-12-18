@@ -8,13 +8,11 @@ import { statusFromLedger } from '../core/decisions.js';
 import { fail } from '../core/errors.js';
 import { decisionTreeFromLedger } from '../core/graph.js';
 import { readLedger } from '../core/ledger.js';
-import { SCHEMA_VERSION } from '../core/schema.js';
+import { assertCurrentLedger } from '../core/schema.js';
 import { autoView, draftView } from '../core/views.js';
 
 export async function panelStateFromLedger(root, ledger, { scopeId = 'default' } = {}) {
-  if (ledger.schemaVersion !== SCHEMA_VERSION) {
-    fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
-  }
+  assertCurrentLedger(ledger);
   const scope = ledger.scopes.find(item => item.id === scopeId);
   if (!scope) fail('NO_ACTIVE_SCOPE', `scope 不存在：${scopeId}`);
   const context = await compileLedgerContext(root, ledger, { scopeId });

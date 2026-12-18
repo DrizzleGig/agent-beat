@@ -1,6 +1,7 @@
 // Binary, content-addressed snapshots. No decoding and no Git checkout.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { lstatSync } from 'node:fs';
 import { link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fail } from './errors.js';
@@ -130,14 +131,29 @@ export async function expectImage(root, path, expected) {
 
 // Read the index directly through Git plumbing. No status refresh, diff drivers,
 // hooks or clean filters. Raw blob comparison deliberately preserves CRLF.
-export async function gitState(root, files) {
-  if (!await maybeStat(join(root, '.git'))) return null;
+function readGitIndex(root) {
   const env = { PATH: process.env.PATH, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
   if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
-  const run = args => execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args],
-    { cwd: root, env, windowsHide: true, stdio: 'pipe', timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
   try {
-    const index = run(['ls-files', '--stage', '-z']);
+    if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) return null;
+    return execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '--stage', '-z'],
+      { cwd: root, env, windowsHide: true, stdio: 'pipe', timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
+  } catch {
+    fail('GIT_UNAVAILABLE', '无法只读核对项目的 Git 暂存区，操作已停止');
+  }
+}
+
+export function checkGitIndexSync(root, baseline) {
+  const index = readGitIndex(root);
+  if ((index === null ? null : digest(index)) !== (baseline?.indexHash ?? null)) {
+    fail('GIT_CHANGED', '写前登记后暂存区已改变');
+  }
+}
+
+export async function gitState(root, files) {
+  const index = readGitIndex(root);
+  if (index === null) return null;
+  try {
     const entries = new Map();
     for (const line of index.toString('utf8').split('\0')) {
       if (!line) continue;

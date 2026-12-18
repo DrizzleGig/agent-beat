@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initLedger } from '../src/core/index.js';
 import { assertIsolatedTestHome } from './dsh-test-home.js';
+import { findToolResults, receivedAgentBeatSkill, sse, textEvents, toolEvents } from './dsh-messages.js';
 
 const testHome = process.env.DSH_TEST_HOME;
 const profile = process.env.DSH_TEST_MCP_PROFILE ?? 'agentbeat-mcp-skill';
@@ -53,59 +54,6 @@ try {
   };
   const requestLog = [];
 
-  const sse = (res, events) => {
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive',
-    });
-    for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    res.end();
-  };
-  const messageStart = (id, role = 'assistant') => ['message_start', {
-    type: 'message_start',
-    message: {
-      id, type: 'message', role, model: 'deepseek-flash', content: [],
-      stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 },
-    },
-  }];
-  const messageDelta = stopReason => ['message_delta', {
-    type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 12 },
-  }];
-  const stop = ['message_stop', { type: 'message_stop' }];
-  const textEvents = (id, text) => [
-    messageStart(id),
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    messageDelta('end_turn'), stop,
-  ];
-  const toolEvents = (id, toolName, input) => [
-    messageStart(id),
-    ['content_block_start', {
-      type: 'content_block_start', index: 0,
-      content_block: { type: 'tool_use', id, name: toolName, input: {} },
-    }],
-    ['content_block_delta', {
-      type: 'content_block_delta', index: 0,
-      delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) },
-    }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    messageDelta('tool_use'), stop,
-  ];
-  const toolResultText = value => {
-    if (!value || typeof value !== 'object') return '';
-    if (Array.isArray(value)) return value.map(toolResultText).join('\n');
-    let text = '';
-    if (value.type === 'tool_result') text += toolResultText(value.content);
-    if (typeof value.text === 'string') text += `${value.text}\n`;
-    return text;
-  };
-  const findToolResults = value => {
-    if (!value || typeof value !== 'object') return [];
-    if (Array.isArray(value)) return value.flatMap(findToolResults);
-    const found = value.type === 'tool_result' ? [toolResultText(value)] : [];
-    return found.concat(Object.values(value).flatMap(findToolResults));
-  };
-
   server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/messages') {
@@ -129,9 +77,7 @@ try {
           requestText.includes('agent-beat');
         sse(res, toolEvents('toolu_skill', 'skill', { name: 'agent-beat' }));
       } else if (agentRequests === 2) {
-        const results = findToolResults(body.messages);
-        observations.skillLoaded = results.some(text => text.includes('<skill_content name="agent-beat">') &&
-          text.includes('agent-beat keeps the important choices'));
+        observations.skillLoaded = receivedAgentBeatSkill(body.messages);
         sse(res, toolEvents('toolu_status', 'mcp__agentbeat__beat_status', {}));
       } else {
         const results = findToolResults(body.messages);

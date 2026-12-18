@@ -44,6 +44,9 @@ window.__ModuleLoader__.load({
 .ab-grow{flex:1}
 .ab-cut{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ab-workbench .ab-mono{font:12px/1.5 var(--mono);color:var(--muted)}
+.ab-workbench .ab-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:4px 0}
+.ab-workbench .ab-pair code{font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;padding:6px;border-radius:5px;background:var(--rose);color:var(--ink)}
+.ab-workbench .ab-pair code+code{background:var(--tint)}
 .ab-workbench .ab-sub{color:var(--muted);font-size:12px;line-height:1.65}
 .ab-row{margin:6px 0;overflow-wrap:anywhere}
 .ab-workbench .ab-row:last-child{margin-bottom:0}
@@ -634,7 +637,7 @@ window.__ModuleLoader__.load({
       return '尚未复核';
     }
 
-    function Verification({ value: v }) {
+    function Verification({ value: v, go, busy }) {
       if (!v) return null;
       const lines = span => span.startLine === span.endLine ? '第 ' + span.startLine + ' 行'
         : '第 ' + span.startLine + '–' + span.endLine + ' 行';
@@ -643,12 +646,32 @@ window.__ModuleLoader__.load({
         sub(v.checkCount ? '约定检查 ' + v.checkCount + ' 项' : '未设置额外产物检查',
           v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
         v.status === 'drift' && row('当前文件与登记版本不同，请先核对后续修改。'),
+        ...(v.history ?? []).map(link => row(link.path + ' · 后续登记 ',
+          action(link.nextDecisionId, () => go(link.nextDecisionId), busy, 'ab-link'),
+          link.latestDecisionId !== link.nextDecisionId && action('最新 ' + link.latestDecisionId,
+            () => go(link.latestDecisionId), busy, 'ab-link'),
+          sub(link.current ? '工作区与最新登记一致' : '工作区与最新登记不符，请先核对'),
+          ...(link.locations ?? []).map(loc => sub(loc.entity + '.' + loc.key + ' · 旧版' + lines(loc))))),
         v.status === 'unmatched' && row('文件已登记，请对照确认的变化检查实际结果。仍可预览回退。'),
         ...(v.locations ?? []).map(loc => row(
           h('strong', {}, loc.entity + '.' + loc.key), ' · ',
           loc.state === 'unchanged' ? '仍为原文' : loc.after ? '已对应' : loc.before ? '已移除' : '空文件',
           sub(loc.path, loc.after ? ' · ' + lines(loc.after) : loc.before ? ' · 原文' + lines(loc.before) : ''))),
         ...v.failures.map(f => row(f.id, f.path && ' · ' + f.path, ' · ', f.reason, '（', f.code, '）')));
+    }
+
+    function Comparison({ result }) {
+      const cell = (c, sign) => h('code', {}, c ?
+        sign + c.line + '  ' + c.text + (c.clipped ? '…' : '') + '  · ' + c.ending : '—');
+      return block('box', h('strong', {}, '两次登记的文件结果'), sub('仅显示变化行，行号属于各自版本。'),
+        ...result.files.map(f => row(h('strong', {}, f.path),
+          !f.sameBaseline && sub('两条路线的起始文件不同'),
+          f.modeChanged && sub('文件权限不同'),
+          f.current === false && sub('工作区与改选登记版本不同'),
+          f.status === 'changed' ? block('pair', chip('原路线 −' + f.removed, 'risk'), chip('改选 +' + f.added)) :
+            sub(({ identical: '内容相同', binary: '非 UTF-8 文本，内容不同', limit: '超出对照上限' })[f.status]),
+          ...(f.rows ?? []).map(r => block('pair', cell(r.left, '−'), cell(r.right, '+'))),
+          f.truncated && sub('仅显示部分差异'))));
     }
 
     function Evidence({ d, go, busy, parentName }) {
@@ -664,7 +687,12 @@ window.__ModuleLoader__.load({
         heading('文件与依据'),
         d.paths.length > 0 && row('计划目标　' + d.paths.join('、')),
         sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
-        h(Verification, { value: d.verification }),
+        d.progress && block('box', h('strong', {}, '已登记 ' + d.progress.completed + ' / ' + d.progress.total + ' 项'),
+          d.progress.fileState === 'awaiting-record' && row('检测到下一步结果，请先登记，无需重复写入。'),
+          d.progress.fileState === 'conflict' && row('文件与分步记录不符，请先核对外部修改。'),
+          ...d.progress.fields.map(f => row(chip(({ applied: '已登记', next: '下一步', pending: '未执行' })[f.state]),
+            ' ', f.entity + '.' + f.key))),
+        h(Verification, { value: d.verification, go, busy }),
         ...d.files.map(f => block('box', f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
         ...d.evidence.map(e => block('box', e.id + ' · ' + (e.uri ?? '讨论摘录（来源未经独立核实）'),
           e.quote && block('quote', e.quote), sub(e.hash))),
@@ -678,6 +706,7 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = useState(null);
       const [preview, setPreview] = useState(null);
       const [source, setSource] = useState(null);
+      const [comparison, setComparison] = useState(null);
       const [resume, setResume] = useState(null);
       const [tab, showTab] = useState(byLine ? 'result' : 'options');
       const area = React.useRef(null);
@@ -756,6 +785,10 @@ window.__ModuleLoader__.load({
             showTab('result');
           }, busy, 'ab-link')),
         adoption,
+        d.originalChoice && ['recorded', 'reverted'].includes(d.artifactStatus) &&
+          action(comparison ? '收起文件对照' : '对照两次登记结果', () =>
+            comparison ? setComparison(null) : load('compare', setComparison), busy, 'ab-link'),
+        comparison && h(Comparison, { result: comparison }),
         d.verification?.problem && tab !== 'result' && block('box caution',
           h('strong', {}, verificationLabel(d.verification)), '　',
           action('查看核验详情', () => { setPending(null); showTab('result'); }, busy, 'ab-link')),

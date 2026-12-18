@@ -15,6 +15,7 @@ Native DSH tools follow the active session directory. A stdio MCP server is boun
 
 - **Check `beat_status`** at the start of a task, before proposing, after a write or error, after the user changes their mind, and before resuming in a new conversation. Use it to poll. Do not poll with `beat_next`.
 - **Check `beat_compile`** when starting a new conversation or continuing a fork. It returns current facts, open obligations, pending questions and output states. Only `verified: true` means the current files and checks passed; `recorded` only means a registration exists.
+- **Resume ordered edits** only when the local user has enabled v5 and `beat_compile` shows `outputs[].progress`. Reuse the operation ID. In `current`, gate and apply only the field marked `next`. In `awaiting-record`, record the existing bytes without writing again. In `conflict`, stop and preserve the file. Recheck progress after each record. Keep the original `expectedRevision` for retries. Older writers must stay stopped.
 - **Propose with `beat_plan`** before selecting between meaningful outcomes. Ask what would be different if another reasonable choice were used. Examples include preserving leading zeros, choosing an audience, interpreting missing values, changing compatibility, sharing data or assuming a budget. Reads, formatting and repeated execution of an already decided plan usually need no new decision. One scope has at most one open question.
 - **Bind the edit to the choice.** For file-backed changes, include the actual target and the smallest meaningful before and after values in `changes`. Keep additional choices separate. A pending discussion that names a file may block it, but discussion evidence never authorizes a write. On `DECISION_REQUIRED`, show the user what is still unresolved. Apply only the chosen changes or submit a concrete proposal for the uncovered choice. Do not repeatedly submit the same question, switch modes or use a shell to bypass review. A recorded file can have failed checks. Verify it before reporting success.
 - **Respect participation** from `beat_status`. In every mode, submit material choices and routine choices with real alternatives. Let core decide whether an existing grant applies. Never switch modes for the user. If `automation.applied` is false, present the question and wait before doing the affected work.
@@ -53,6 +54,7 @@ Success results include `revision`. Errors from a known tool, including argument
    - `automation.reason` such as `NO_ACTIVE_GRANT`, `OUT_OF_SCOPE`, `TARGET_MISMATCH`, `HUMAN_OVERRIDE`, `RECOMMENDATION_REQUIRED`, `CHANGE_MISMATCH`, `STALE_FACT` or a gate code means the core left the choice to a person. Do not retry with changed claims or ask to widen the grant. A user override is final for that branch.
 5. **After commit, use `beat_compile`** for the current facts and obligations. Facts come from active versions only; alternatives and retired versions are not current.
 6. **For a committed change with target files:**
+   - Normally submit all changes together. If `outputs[].progress` exists, follow the ordered edit instructions above. Only verify completion after the artifact is recorded.
    - `beat_artifact { id, operationId, phase: "prepare" }` saves the original bytes. Use a fresh operation id for each new write group.
    - `beat_gate { tool, paths, operationId }` must return `allowed: true` before editing. Use the whole declared group, including both ends of a move. `beat_gate` never performs the edit.
    - Edit only those paths with the host's normal editing tools.
@@ -75,16 +77,16 @@ Success results include `revision`. Errors from a known tool, including argument
 | `PENDING_DECISIONS` or `PENDING_STRUCTURED_CHANGES` | A gate blocked the write due to an open decision. Show the pending question; do not switch scope or rewrite the plan to bypass it. Wait for confirmation or cancellation. |
 | `ARTIFACT_REQUIRED` | Prepare the write group (or ask the user to complete confirmation) before editing. Do not skip the baseline. |
 | `OPERATION_MISMATCH` | Use the same operation id, scope and complete path group as the prepared baseline. |
-| `ARTIFACT_DRIFT` | The file is no longer the expected version. Stop, keep the user's bytes, and report the conflict. Do not force or restore over unknown edits. |
+| `ARTIFACT_DRIFT` | Pause writes and keep the user's bytes. For ordered edits, check `beat_compile` for an exact `awaiting-record` step. Report any conflict and never overwrite unknown edits. |
 | `EVIDENCE_STALE` | Evidence no longer matches its captured version. Re-read it and, if the user still wants the decision, create a fresh proposal; do not reuse the old one as valid. |
 | `CHECK_FAILED` | A prepared output check failed. Report the failed ids and keep the artifact for review; do not claim verification passed. |
 | `REVISION_CONFLICT` | Re-read `beat_status`/`beat_list`. Never blindly replay the old choice. For `beat_plan`, the old `expectedRevision` prevents double consumption; confirm whether the earlier call actually committed before retrying. |
 | `REQUEST_CHANGED` / `REQUEST_EXPIRED` | Reopen the card with `beat_next`; obtain a fresh answer. |
 | `ONE_AT_A_TIME` / `DRAFT_CONFLICT` | Ask the user to resolve or confirm the existing question. Do not overwrite a pending draft by changing your mind. |
 | `STALE_FACT` | A fact changed after the proposal. Re-read current facts and re-propose; a `beat_decide` answer cannot fix a stale fact. |
-| `PROJECT_QUARANTINED` / `RECOVERY_REQUIRED` / `LEDGER_CORRUPT` | Stop writing and reading approvals. Ask the user to run `agent-beat doctor` and, when appropriate, `agent-beat recover` in an independent terminal. Do not delete locks, journals, snapshots or the ledger. |
+| `PROJECT_QUARANTINED` / `RECOVERY_REQUIRED` / `LEDGER_CORRUPT` | Stop writing and reading approvals. Preserve the files, ledger and journals. Check the loaded CLI and plugin paths. Released 0.9.0 rejects v5 with `LEDGER_CORRUPT`. Use a compatible `agent-beat doctor` on a copy. Reserve `recover` for interrupted revert transactions. Never replace a ledger or invent step receipts. |
 | `NOT_INITIALIZED` / `PROJECT_MISMATCH` / `PROJECT_CHANGED` | The bound root is not a valid or the same project. Ask the user to check the root they passed at startup. Do not search parent directories or switch the root through a tool. |
-| `MIGRATION_REQUIRED` | The ledger is an older schema. Ask the user to preview and run `agent-beat migrate`; do not treat old records as current verified facts. |
+| `MIGRATION_REQUIRED` | Keep the project read-only until the user reviews the local migration preview. Ordinary v4 groups need no upgrade. Ordered edits require `agent-beat migrate --steps` and compatible v5 writers across hosts. |
 | `INVALID_INPUT` (including unknown fields, wrong types or missing required inputs) | Remove unknown fields. Do not send `root`, `source: "author"`, `confirmRelayed`, `confirmedBy`, `apply` or `force`. These are intentionally not part of the tool contract. |
 | `OPTION_NOT_FOUND`, `OPTION_REQUIRES_CHANGES` | Fix the proposal input. Re-read the card if a decision id or option id was wrong. |
 

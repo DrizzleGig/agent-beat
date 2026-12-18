@@ -713,6 +713,22 @@ try {
       const updated = await readLedger(workspace);
       checks.forkOutput = (await readFile(join(workspace, 'report.txt'), 'utf8')) === 'v3\n' &&
         updated.artifacts.some(a => a.decisionId === fork.id && a.status === 'recorded');
+      // Opening a child session can close the source workspace's sidebar.
+      if (!await evaluate("!!document.querySelector('.ab-workbench')?.getClientRects().length")) {
+        if (await evaluate(`!!document.querySelector('[aria-label="打开右侧边栏"],[title="打开右侧边栏"]')`)) {
+          await click('打开右侧边栏');
+        }
+        if (!await evaluate("!!document.querySelector('.ab-workbench')?.getClientRects().length")) {
+          await click('Agent Beat 决策树');
+        }
+      }
+      await click('刷新');
+      await click('对照两次登记结果');
+      await waitForUI('output comparison', "document.querySelectorAll('.ab-pair code').length === 2");
+      checks.comparison = await evaluate(`(() => {
+        const cells = document.querySelectorAll('.ab-pair code');
+        return cells[0].textContent.includes('v2') && cells[1].textContent.includes('v3');
+      })()`);
     }
   }
   pageText = await readText().catch(() => pageText);

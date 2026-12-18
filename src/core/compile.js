@@ -6,7 +6,11 @@ import { artifactFor, hasOutputs, verifyOutputs } from './artifacts.js';
 import { fail } from './errors.js';
 import { parentsOf } from './graph.js';
 import { readLedger } from './ledger.js';
-import { OPEN_DECISION_STATUSES, SCHEMA_VERSION } from './schema.js';
+import { currentImage } from './snapshots.js';
+import { stepImages, stepProgress } from './steps.js';
+import { sameImage } from './timeline.js';
+import { addOutputHistory } from './output-history.js';
+import { OPEN_DECISION_STATUSES, assertCurrentLedger } from './schema.js';
 
 const valueType = value => (value === null ? 'null' : typeof value);
 
@@ -58,9 +62,7 @@ function outputFor(ledger, decision) {
  * public entry that performs the current output verification.
  */
 export function compileLedger(ledger, { scopeId = 'default' } = {}) {
-  if (ledger.schemaVersion !== SCHEMA_VERSION) {
-    fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
-  }
+  assertCurrentLedger(ledger);
   const scope = ledger.scopes.find(item => item.id === scopeId);
   if (!scope) fail('NO_ACTIVE_SCOPE', `scope 不存在：${scopeId}`);
 
@@ -124,6 +126,20 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
   for (const output of context.outputs) {
     const decision = byId.get(output.decisionId);
     const artifact = artifactFor(ledger, decision.id);
+    if (artifact?.steps) {
+      output.progress = stepProgress(decision, artifact);
+      if (artifact.status === 'prepared') {
+        try {
+          const actual = await currentImage(root, artifact.files[0].path);
+          const { current, next } = stepImages(artifact);
+          output.progress.fileState = sameImage(current, actual) ? 'current' :
+            sameImage(next, actual) ? 'awaiting-record' : 'conflict';
+        } catch (error) {
+          if (!error.code) throw error;
+          output.progress.fileState = 'conflict';
+        }
+      }
+    }
     if (artifact?.status !== 'recorded') continue;
     try {
       const { outputs } = await verifyOutputs(root, decision, artifact);
@@ -141,6 +157,7 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
         ? 'check-failed' : error.code === 'OUTPUT_MISMATCH' ? 'unmatched' : 'recorded';
     }
   }
+  await addOutputHistory(root, ledger, context.outputs, byId);
   return context;
 }
 

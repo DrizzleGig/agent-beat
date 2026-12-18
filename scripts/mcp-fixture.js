@@ -23,10 +23,10 @@ export function runCli(args, cwd) {
   return { ...result, json };
 }
 
-export async function startServer(t, root, { clientOptions, extraArgs = [] } = {}) {
+export async function startServer(t, root, { clientOptions, extraArgs = [], bin = MCP_BIN } = {}) {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [MCP_BIN, '--root', root, ...extraArgs],
+    args: [bin, '--root', root, ...extraArgs],
     stderr: 'pipe',
   });
   let stderr = '';

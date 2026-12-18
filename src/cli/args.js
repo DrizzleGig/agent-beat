@@ -1,7 +1,7 @@
 import { fail } from '../core/errors.js';
 
 const COMMON = ['root', 'json', 'help'];
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'apply', 'off', 'fork', 'html', 'adopt', 'abandon']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'apply', 'steps', 'off', 'fork', 'html', 'adopt', 'abandon']);
 const COMMAND_FLAGS = {
   help: [],
   init: ['domain', 'name'],
@@ -16,12 +16,13 @@ const COMMAND_FLAGS = {
   tree: ['path', 'html'],
   resume: ['id'],
   compile: ['scope'],
+  compare: ['id', 'scope', 'expected-revision'],
   'dsh-branch': ['id'],
   paired: ['id', 'adopt', 'child', 'abandon'],
   artifact: ['id', 'operation', 'phase', 'checks', 'expected-revision'],
   revert: ['id', 'fork', 'apply', 'expected-revision', 'expected-hash'],
   recover: [],
-  migrate: ['apply', 'expected-revision', 'expected-hash'],
+  migrate: ['steps', 'apply', 'expected-revision', 'expected-hash'],
   list: ['scope', 'status'],
   gate: ['scope', 'tool', 'path', 'paths', 'operation'],
   doctor: [],

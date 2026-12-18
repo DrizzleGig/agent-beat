@@ -12,8 +12,8 @@ export const DECISION_CONFIRMERS = Object.freeze([...LOCAL_CONFIRMERS, 'dsh-clie
 // confirming an ordinary decision request.
 export const REVERT_CONFIRMERS = Object.freeze([...LOCAL_CONFIRMERS, 'dsh-command', 'dsh-workbench']);
 
-function requireRow(ok, message) {
-  if (!ok) fail('LEDGER_CORRUPT', message);
+function requireRow(ok, message, details) {
+  if (!ok) fail('LEDGER_CORRUPT', message, details);
 }
 
 export function validImage(image) {
@@ -103,6 +103,26 @@ export function validateTimeline(ledger, decisions) {
       Array.isArray(a.files) && a.files.length && a.files.length === d.paths.length &&
       a.files.every((file, i) => file?.path === d.paths[i] && validImage(file.before) &&
         (recorded ? file.after?.existed && validImage(file.after) : file.after === null)), '文件与决定或快照不一致');
+    if (a.steps !== undefined) {
+      const { images, receipts, sealed } = a.steps ?? {};
+      const file = a.files[0];
+      requireRow(a.files.length === 1 && file.before.existed && Array.isArray(images) &&
+        images.length >= 2 && images.length === d.chosen.changes.length &&
+        images.every(i => validImage(i) && i.existed && i.size <= 1024 * 1024 && i.mode === file.before.mode) &&
+        new Set([file.before.hash, ...images.map(i => i.hash)]).size === images.length + 1 &&
+        Array.isArray(receipts) && receipts.every((r, i) => revision(r) && r > (receipts[i - 1] ?? a.preparedRevision)) &&
+        (sealed === undefined || (sealed === true && recorded)) &&
+        (recorded ? receipts.length > 0 && sameImage(file.after, images[receipts.length - 1] ?? {}) &&
+          (sealed ? receipts.length < images.length && receipts.at(-1) < a.recordedRevision :
+            receipts.length === images.length && receipts.at(-1) === a.recordedRevision)
+          : receipts.length < images.length && (a.status !== 'aborted' || !receipts.length)),
+        '分步登记与文件版本不一致，请停止写入并运行 agent-beat doctor 检查', {
+          reason: 'STEP_HISTORY_MISMATCH', projectId: ledger.project.id, revision: ledger.revision,
+          operationId: a.id, decisionId: a.decisionId,
+          receipts: Array.isArray(receipts) ? receipts.length : null,
+          total: Array.isArray(images) ? images.length : null,
+        });
+    }
     if (a.status === 'aborted') continue;
     requireRow(!bound.has(d.id), '同一节点重复绑定产物');
     bound.add(d.id);

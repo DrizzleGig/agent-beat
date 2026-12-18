@@ -338,13 +338,14 @@ export async function claimDshArtifactLease(root, {
     const ledger = await readLedger(absolute);
     const data = await loadFile(absolute, ledger);
     const now = Date.now();
-    const matching = data.leases.filter(entry => entry.operationId === operationId);
-    const blocking = matching.find(entry => entry.ownerId !== ownerId && !leaseIsStale(entry, now));
+    // A CLI may have finished a crashed host's last step. That operation
+    // will never be claimed again. Sweep stale owners on the next new claim.
+    const live = data.leases.filter(entry => !leaseIsStale(entry, now));
+    const matching = live.filter(entry => entry.operationId === operationId);
+    const blocking = matching.find(entry => entry.ownerId !== ownerId);
     if (blocking) fail('ARTIFACT_CONFLICT', '该写前快照正被另一个 DSH 调用持有租约');
-    const current = matching.find(entry => entry.ownerId === ownerId && !leaseIsStale(entry, now));
-    if (current) return current;
-    data.leases = data.leases.filter(entry =>
-      !(entry.operationId === operationId && (entry.ownerId === ownerId || leaseIsStale(entry, now))));
+    if (matching.length) return matching[0];
+    data.leases = live;
     const lease = {
       operationId,
       ownerId,

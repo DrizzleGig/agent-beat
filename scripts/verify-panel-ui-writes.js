@@ -294,7 +294,8 @@ try {
   const ok = Object.values(checks).every(Boolean);
   process.stdout.write(`${JSON.stringify({ ok, checks, autoDecisionId: autoDecision?.id ?? null }, null, 2)}\n`);
   if (!ok) process.exitCode = 1;
-  await send('Browser.close').catch(() => {});
+  // Chromium may exit before replying to its own close command.
+  await Promise.race([send('Browser.close').catch(() => {}), delay(1500)]);
   await panel.close();
   panel = null;
 } catch (error) {

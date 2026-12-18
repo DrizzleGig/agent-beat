@@ -14,7 +14,7 @@ The [Phase 10 guide](phase-10-decision-review.md) describes the UI and host stat
 
 | Layer | Responsibility | Phase |
 |---|---|---|
-| `src/core/schema.js`, `timeline.js` | Ledger v4, read compatibility for v1 through v3, stable hash, role-specific confirmation and lineage checks | 10 |
+| `src/core/schema.js`, `timeline.js` | Default v4 and opt-in v5, read compatibility for v1 through v3, stable hash, role-specific confirmation and lineage checks | 10 + 0.10.0 |
 | `src/core/discovery.js`, `decision-points.js` | Evaluate visible trade-offs, classify proposals and explain the handoff | 10 |
 | `src/core/choice-deltas.js` | Compare paired, file-specific signals in visible changes. Return fixed reasons without retaining text | 11A |
 | `src/core/ledger.js` | Read/write, atomic write, backup, revision, single mutation boundary | 0 |
@@ -22,7 +22,7 @@ The [Phase 10 guide](phase-10-decision-review.md) describes the UI and host stat
 | `src/core/policy.js` | Risk classification + auto/log/ask/gate + gate evaluation | 0 |
 | `src/core/decisions.js` | Proposals, typed fact versions, history and gate entry | 0B–1A |
 | `src/core/requests.js` | Prepare a review, save drafts, consume local confirmations | 0B |
-| `src/core/migration.js` | Preview and explicitly upgrade v1–v3. Preserve v3 evidence and registered outputs | 10 |
+| `src/core/migration.js` | Preview and explicitly upgrade v1–v3 to v4 by default. Enable v5 step writes with a separate opt-in. Preserve evidence, participation and registered outputs | 10 + 0.10.0 |
 | `src/core/delegations.js` | Limited future grants, matching and revocation | 1A |
 | `src/core/evidence.js` | File hashes, exact quotes, JS syntax checks and JSON assertions | 1A |
 | `src/core/paths.js`, `src/domains/code/operations.js` | Relative targets, path checks and operation classification | 1A |
@@ -36,6 +36,8 @@ The [Phase 10 guide](phase-10-decision-review.md) describes the UI and host stat
 | `src/hosts/apply-patch.js`, `src/hosts/write-observation.js` | Parse ordered patch targets and hunks, resolve exact edits against the current file, and check file baselines | 3A |
 | `src/core/edit-review.js`, `src/core/discovery.js` | Compare approved changes to observed file contents, check numeric boundaries and count replacements across the operation | 10D |
 | `src/core/edit-review.js`, `artifacts.js`, `compile.js` | Derive field locations from checked snapshots. Partial matches only explain an output mismatch and never authorize a write | 11B |
+| `src/core/steps.js`, `artifacts.js`, `timeline.js` | Optional ordered execution. Bind intermediate file hashes before the first write and advance a single prepared artifact only after an exact match | 0.10.0 |
+| `src/core/output-history.js`, `compare.js` | Trace contiguous active registrations and compare a fork with its parent using stored output bytes. Only an explicit local comparison returns changed lines | 0.10.0 |
 | `src/hosts/uncovered.js` | Classify forwarded shell, desktop, notebook and alternate editor calls by name and argument shape | 10D |
 | `src/hosts/dsh/` | Local tool hooks, choice suggestions, native tools, workbench RPC, child-session verification and fork recovery journal | 10 |
 | `src/hosts/claude.js`, `bin/agent-beat-claude-hook.js` | Write/Edit Pre/Post hooks with optional single-target prepare and record. Forwarded NotebookEdit and Bash calls can be refused in every mode | 2+ |
@@ -64,12 +66,13 @@ The [Phase 10 guide](phase-10-decision-review.md) describes the UI and host stat
 12. Claude Code PreToolUse passes Write/Edit to the gate and returns a redacted exit-2 error on denial. With `--auto-prepare` it can prepare one single-target operation bound to the session and tool-use id. PostToolUse only records or aborts the matching automatic preparation. Include NotebookEdit in the PreToolUse matcher for `every` to deny it. The same applies to Bash. Host events missed by the matcher cannot be inspected.
 13. Codex PreToolUse submits all resolved patch actions as one group. Add requires an absent file. Delete and Move are destructive and stay blocked. The hook checks a matching prepared artifact but never prepares or records it. Other tools must be forwarded separately. The real-client exercises for Codex, Claude Code and DSH use local mock providers.
 14. A content choice, a multi-change option or a choice made under strict review can be checked against its recorded files during verification. The output stays recoverable even if verification reports `OUTPUT_MISMATCH`. The compiled context distinguishes `unmatched` from `verified`. The ledger continues to describe the selected facts. Proving that a choice was implemented semantically remains outside this text comparison.
+15. A step plan requires v5 before saving the first snapshot. This makes 0.9.0 reject the ledger at its version check, including in a previously started MCP process. A valid pre-release v4 ledger containing steps requires migration before further execution. Inconsistent receipts still fail timeline validation. The DSH final guard rechecks the index and the last registered image. A new lease claim also drops expired leases and leases owned by dead local processes.
 
 ## Deferred
 
 - Durable host-bound execution receipts; automatic artifact capture covers local DSH writes for a single target or exact committed multi-target group. Host-owned DSH anchors map recorded decisions to session id + `tool/call` seq, plus a separate `beat_plan` creation anchor; they are not durable host execution receipts.
 - Evaluate the discovery rules with real users and providers. The automated DSH Web probes use a local mock model. Wider host coverage requires separate adapter tests.
 - Visual (non-JSON) decision/options builders and richer diff editing in the live panel; the panel now supports structured JSON decision creation, author custom answer/diff drafts, cancel, bounded auto-grant/revoke and existing confirm/revert flows. The panel is still a local authenticated channel, not an identity proof.
-- Additional live-host and cross-platform revalidation for this development checkout. Historical reports refer to their respective revisions.
+- Additional live-host and cross-platform revalidation for new versions. Historical reports refer to their respective revisions.
 - Multi-agent actor/provenance beyond the `requests[].origin` field.
 - Domain packs (code/novel) beyond `domain` metadata.

@@ -1,5 +1,5 @@
 // Preview is read-only. Local confirmation is detached from the writer lock.
-import { cloneJson, OPEN_DECISION_STATUSES, SCHEMA_VERSION, stableStringify } from './schema.js';
+import { cloneJson, OPEN_DECISION_STATUSES, assertCurrentLedger, stableStringify } from './schema.js';
 import { fail } from './errors.js';
 import { mutateLedger, readLedger } from './ledger.js';
 import { audit, getScope, inputDecisions } from './decisions.js';
@@ -60,7 +60,7 @@ function changesFor(ledger, ids) {
 
 async function buildPlan(root, ledger, { id, fork = false, expectedRevision, expectedHash }) {
   if (!id || typeof fork !== 'boolean') fail('INVALID_INPUT', '需要回退决定编号');
-  if (ledger.schemaVersion !== SCHEMA_VERSION) fail('MIGRATION_REQUIRED', '旧账本需要先预览升级');
+  assertCurrentLedger(ledger);
   if (expectedRevision !== undefined && ledger.revision !== expectedRevision) {
     fail('REVISION_CONFLICT', '账本版本已变化，请重新预览');
   }

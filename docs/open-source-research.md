@@ -26,6 +26,12 @@
 
 以上是设计借鉴，没有引入这些项目的运行时依赖。下一步校准应分开统计漏掉的选择、被误当成决策的执行步骤，以及被重复询问的同一选择。测试应包括同一任务改写表达、不同语言、纯文本任务和多个独立文件。详见[当前实现与验证](phase-10-decision-review.md)。
 
+## 分步执行与结果追溯
+
+- [scikit-learn 分组交叉验证](https://scikit-learn.org/stable/modules/cross_validation.html#group-k-fold)以组为单位隔离训练与评估样本。同一任务的多次改写和重试应放在同一组，避免把见过的表达当成独立验证。
+- [Git diff 的行比较策略](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---diff-algorithm)区分多种行对齐算法。这里需要的是对两个已登记版本的可复核说明。对小文件在内存对齐，对超限输入明确降级，避免运行工作区中的外部差异工具。
+- [Git blame 对无法归属行的处理](https://git-scm.com/docs/git-blame#Documentation/git-blame.txt---ignore-revltrevgt)保留无法判定的情况。文件前后哈希连续只证明版本相接。某一字段是否仍在原位置需要另外核对。
+
 ## 早期调研
 
 ## 如何读这份对照

@@ -8,7 +8,8 @@ import { pathKey, projectPathsForDecision, relativePath } from './paths.js';
 import { inspectOperation, pathRisk } from '../domains/code/operations.js';
 import {
   DECISION_STATUS,
-  SCHEMA_VERSION,
+  assertCurrentLedger,
+  migrationTarget,
   OPEN_DECISION_STATUSES,
   assertText,
   cardHash,
@@ -240,6 +241,7 @@ export async function listDecisions(root, options = {}) {
 }
 
 export function statusFromLedger(ledger, { scopeId = 'default' } = {}) {
+  const migrationRequired = ledger.schemaVersion !== migrationTarget(ledger);
   const scope = ledger.scopes.find((item) => item.id === scopeId) ?? null;
   const pending = openDecisionsInScope(ledger, scopeId);
   const facts = ledger.facts.filter((fact) => fact.status === 'active');
@@ -247,9 +249,9 @@ export function statusFromLedger(ledger, { scopeId = 'default' } = {}) {
   return {
     project: ledger.project,
     schemaVersion: ledger.schemaVersion,
-    migrationRequired: ledger.schemaVersion !== SCHEMA_VERSION,
-    auto: ledger.schemaVersion === SCHEMA_VERSION ? activeGrant(ledger, scopeId) : null,
-    participation: ledger.schemaVersion === SCHEMA_VERSION ? participationView(ledger, scopeId) : null,
+    migrationRequired,
+    auto: migrationRequired ? null : activeGrant(ledger, scopeId),
+    participation: migrationRequired ? null : participationView(ledger, scopeId),
     scope,
     scopes: ledger.scopes,
     revision: ledger.revision,
@@ -290,7 +292,7 @@ export async function verifyDecision(root, id) {
 
 export async function gateProject(root, { scopeId = 'default', tool = null, path = null, paths, operationId } = {}, options = {}) {
   const ledger = options.ledger ?? await readLedger(root);
-  if (ledger.schemaVersion !== SCHEMA_VERSION) fail('MIGRATION_REQUIRED', '请先升级账本');
+  assertCurrentLedger(ledger);
   let operation;
   try {
     operation = await inspectOperation(root, { tool, path, paths });

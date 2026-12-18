@@ -24,7 +24,8 @@ import {
 } from '../core/index.js';
 import { parseArgv } from './args.js';
 import { renderPlan, renderTree, revertInTerminal } from './history.js';
-import { recoverProject } from '../core/ledger.js';
+import { readLedger, recoverProject } from '../core/ledger.js';
+import { compareBranch } from '../core/compare.js';
 import { treePage } from '../panel/export.js';
 import { authorizeInTerminal, quote, renderCard, reviewInTerminal } from './review.js';
 import { previewDshBranch } from '../hosts/dsh/anchors.js';
@@ -91,9 +92,11 @@ Commands:
   history    Trace a fact to earlier choices (--entity and --key)
   tree       Browse decisions and forks, trace a file (--path), or export an
              offline snapshot to stdout (--html, includes decision text)
-  artifact   Bind files (--id, --operation, --phase prepare|record|abort)
+  artifact   Bind files (--id, --operation, --phase prepare|prepare-steps|record|seal|abort)
              Use --checks on prepare to require deterministic output checks
+             For prepare-steps, preview the v5 upgrade with migrate --steps first
   verify     Recheck evidence and registered outputs (--id)
+  compare    Compare saved output lines of a fork and its parent (--id, --scope)
   revert     Preview affected decisions and files (--id, optional --fork).
              Add --apply for a fresh interactive confirmation
   recover    Reconcile an interrupted revert from its journal
@@ -107,7 +110,7 @@ Commands:
              ambiguous conversation-pending record after verifying the child
              Use --abandon --id <rollbackId> only for prepared/failed records
              with no committed file revert, to allow a fresh attempt
-  migrate    Preview an agent-beat v1/v2/v3 upgrade. To apply, add --apply,
+  migrate    Preview a ledger upgrade (use --steps for v5). To apply, add --apply,
              --expected-revision <n> and --expected-hash <sha256>
   list       List decisions
   gate       Check whether a write is allowed (exit 2 when denied)
@@ -294,6 +297,28 @@ async function runCommand(command, flags) {
       return EXIT.ok;
     }
 
+    case 'compare': {
+      const root = projectRoot(flags);
+      const ledger = await readLedger(root);
+      const diff = await compareBranch(root, ledger, { id: flags.id, scopeId: flags.scope,
+        expectedRevision: expectedRevision ?? ledger.revision });
+      if (asJson) emitJson({ ok: true, ...diff });
+      else {
+        emit(`登记结果 · 原路线 ${diff.left} → 改选 ${diff.right}`);
+        for (const f of diff.files) {
+          emit(quote(f.path) + ' · ' + f.status + (f.truncated ? ' · 部分显示' : ''));
+          if (!f.sameBaseline) emit('两条路线的起始文件不同');
+          if (f.modeChanged) emit('文件权限不同');
+          if (f.current === false) emit('当前工作区与改选登记结果不同');
+          for (const { left, right } of f.rows ?? []) {
+            for (const [prefix, c] of [['-', left], ['+', right]]) {
+              if (c) emit(prefix + c.line + ' ' + JSON.stringify(c.text) + (c.clipped ? '…' : '') + ' ' + c.ending);
+            }
+          }
+        }
+      }
+      return EXIT.ok;
+    }
     case 'tree': {
       if (flags.html && asJson) throw new AgentBeatError('INVALID_INPUT', '--html 与 --json 只能选择一个');
       const tree = await decisionTree(projectRoot(flags), { path: flags.path });
@@ -340,6 +365,15 @@ async function runCommand(command, flags) {
         for (const output of context.outputs) {
           emit(`产物 ${output.decisionId} ${output.status}${output.problem ? ` [${output.problem}]` : ''}` +
             `${output.operationId ? ` · ${output.operationId}` : ''}`);
+          if (output.progress) {
+            const p = output.progress;
+            emit(`  已登记 ${p.completed}/${p.total} 项 · ${p.fileState ?? output.status}`);
+            for (const f of p.fields) emit('  ' + f.state + ' ' + quote(f.entity + '.' + f.key));
+          }
+          for (const link of output.history ?? []) {
+            emit(`  ${quote(link.path)} → ${link.nextDecisionId} · 最新登记 ${link.latestDecisionId}` +
+              (link.current ? '（与工作区一致）' : '（请核对工作区变化）'));
+          }
         }
       }
       return EXIT.ok;
@@ -431,6 +465,7 @@ async function runCommand(command, flags) {
       if (asJson) emitJson({ ok: true, ...result, failedChecks: failed });
       else {
         emit(`${a.id} · ${a.status} · 版本 ${result.revision}${result.replay ? '（复用已有记录）' : ''}`);
+        if (a.steps) emit(`已登记 ${a.steps.receipts.length}/${a.steps.images.length} 项${a.steps.sealed ? '（部分封存）' : ''}`);
         for (const f of a.files) emit(`  ${quote(f.path)}  ${f.before.hash ?? '原先不存在'} → ${f.after?.hash ?? '未登记'}`);
         if (failed) emit('已保存结果，存在未通过的检查。请运行 verify 核对。');
       }
@@ -510,16 +545,17 @@ async function runCommand(command, flags) {
         throw new AgentBeatError('INVALID_INPUT', '只有执行升级时才需要 --expected-revision 和 --expected-hash');
       }
       const result = await migrateLedger(projectRoot(flags), {
-        apply: flags.apply, expectedRevision, expectedHash: flags['expected-hash'],
+        apply: flags.apply, steps: flags.steps, expectedRevision, expectedHash: flags['expected-hash'],
       });
       if (asJson) emitJson({ ok: true, ...result });
       else if (result.applied) emit(`升级成功，版本 ${result.revision}。原件保存在 ${result.archive}`);
-      else if (!result.needed) emit('当前账本已经是最新格式。');
+      else if (!result.needed) emit(`当前账本 v${result.from} 无需升级。`);
       else {
         emit(`只读预览 v${result.from} → v${result.to}，版本 ${result.revision}，哈希 ${result.hash}`);
+        if (result.warning) emit(result.warning);
         emit(`历史缺口 ${quote(result.gaps)}`);
         if (result.conflicts.length) emit(`升级受阻 ${quote(result.conflicts)}`);
-        else emit(`执行参数 --apply --expected-revision ${result.revision} --expected-hash ${result.hash}`);
+        else emit(`执行参数 ${flags.steps ? '--steps ' : ''}--apply --expected-revision ${result.revision} --expected-hash ${result.hash}`);
       }
       return EXIT.ok;
     }

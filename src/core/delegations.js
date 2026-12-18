@@ -3,7 +3,7 @@
 import { fail } from './errors.js';
 import { newAuditId, nextSequentialId, nowIso } from './ids.js';
 import { mutateLedger, readLedger } from './ledger.js';
-import { assertText, cloneJson, SCHEMA_VERSION } from './schema.js';
+import { assertText, cloneJson, assertCurrentLedger } from './schema.js';
 import { evaluateGate } from './policy.js';
 import { pathKey, projectPathsForDecision } from './paths.js';
 import { pathRisk } from '../domains/code/operations.js';
@@ -48,7 +48,7 @@ export async function revokeAuto(root, { scopeId = 'default', expectedRevision }
 export async function authorizeAuto(root, { scopeId = 'default', kind, paths, entity, key, expectedRevision }, confirm, confirmedBy = 'local-terminal') {
   if (!LOCAL_CONFIRMERS.includes(confirmedBy)) fail('INVALID_INPUT', '不支持的自动授权确认通道');
   const before = await readLedger(root);
-  if (before.schemaVersion !== SCHEMA_VERSION) fail('MIGRATION_REQUIRED', '请先预览并升级 agent-beat 账本');
+  assertCurrentLedger(before);
   if (expectedRevision !== undefined && before.revision !== expectedRevision) {
     fail('REVISION_CONFLICT', '请重新查看账本版本', { expectedRevision, actualRevision: before.revision });
   }

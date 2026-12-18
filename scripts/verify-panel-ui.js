@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { artifactOperation, decideDecision, initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { startPanel } from '../src/panel/server.js';
+import { reviewDecision } from '../src/core/requests.js';
 
 function chromePath() {
   const candidates = [
@@ -201,7 +202,7 @@ try {
   }
   checks.fieldLocation = Boolean(committed?.detail?.includes('repo.api.version · 已对应 · 第 1 行'));
   const clickedPreview = await evaluate(`(() => {
-    const button = [...document.querySelectorAll('button')].find(node => node.textContent === '预览回退');
+    const button = [...document.querySelectorAll('button')].find(node => node.textContent === '预览改选分支');
     if (!button) return false;
     button.click();
     return true;
@@ -223,7 +224,7 @@ try {
     committed.detail.includes('预览改选分支'));
   checks.previewRendered = clickedPreview === true && Boolean(previewState?.detail?.includes('只读预览')) &&
     previewState.detail.includes('src.txt') &&
-    previewState.detail.includes('agent-beat revert --id d-0001 --apply') &&
+    previewState.detail.includes('agent-beat revert --id d-0001 --fork --apply') &&
     previewState.pwned === false && previewState.scriptedImage === false;
   const clickedHealth = await evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent === '健康检查');
@@ -249,7 +250,7 @@ try {
 
   await evaluate(`window.prompt = () => 'revert d-0001'; window.alert = () => {}; true`);
   const clickedApply = await evaluate(`(() => {
-    const button = [...document.querySelectorAll('button')].find(node => node.textContent === '确认并执行回退');
+    const button = [...document.querySelectorAll('button')].find(node => node.textContent === '确认执行改选分支');
     if (!button) return false;
     button.click();
     return true;
@@ -271,10 +272,37 @@ try {
     appliedState.pwned === false && appliedState.scriptedImage === false;
   checks.applyRestoredFile = restoredFile === 'v1' &&
     ledgerAfterRevert?.transactions?.at(-1)?.confirmedBy === 'local-panel';
+  const fork = ledgerAfterRevert?.transactions?.at(-1)?.forkId;
+  if (fork) {
+    await reviewDecision(root, { id: fork }, { present() {}, choose: () => ({ type: 'option', optionId: 'a' }) });
+    const operation = { id: fork, operationId: 'op-second' };
+    await artifactOperation(root, { ...operation, phase: 'prepare' });
+    await writeFile(join(root, 'src.txt'), 'v2 ' + scriptedTitle);
+    await artifactOperation(root, { ...operation, phase: 'record' });
+    for (let i = 0; i < 60; i++) {
+      if (await evaluate(`(() => {
+        [...document.querySelectorAll('.node button')].find(b => b.textContent.includes('${fork}'))?.click();
+        const toggle = [...document.querySelectorAll('button')].find(b => b.textContent === '对照两次登记结果');
+        toggle?.click();
+        return !!toggle;
+      })()`)) break;
+      await delay(150);
+    }
+    for (let i = 0; i < 40; i++) {
+      checks.comparison = await evaluate(`(() => {
+        const cells = document.querySelectorAll('.output-pair code');
+        return cells.length === 2 && cells[0].textContent.includes('v2') && cells[1].textContent.includes('<img') &&
+          !document.querySelector('img') && !window.__pwned;
+      })()`);
+      if (checks.comparison) break;
+      await delay(150);
+    }
+  } else checks.comparison = false;
   const ok = Object.values(checks).every(Boolean);
   process.stdout.write(`${JSON.stringify({ ok, checks, title: initial.title, summary: initial.summary }, null, 2)}\n`);
   if (!ok) process.exitCode = 1;
-  await send('Browser.close').catch(() => {});
+  // Chromium may exit before replying to its own close command.
+  await Promise.race([send('Browser.close').catch(() => {}), delay(1500)]);
   await panel.close();
   panel = null;
 } catch (error) {

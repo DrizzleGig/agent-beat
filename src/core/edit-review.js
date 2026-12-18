@@ -26,6 +26,17 @@ function jsonSpacingOnly(path, before, after) {
   return compact(before) === compact(after);
 }
 
+// Only an entire, simple aggregate query. Preserve identifier case and
+// punctuation. Reject comments, literals, aliases and additional clauses.
+function sqlSpacingOnly(path, before, after) {
+  if (!/\.sql$/i.test(path) || before.length + after.length > 4096) return false;
+  if (/[^\x20-\x7e\t\r\n]/.test(before + after)) return false;
+  const query = /^\s*select\s+(sum|avg|min|max|count)\(\s*([a-z_]\w*)\s*\)\s+from\s+([a-z_]\w*)\s*(;?)\s*$/i;
+  const a = query.exec(before), b = query.exec(after);
+  return a && b && a[1].toLowerCase() === b[1].toLowerCase() &&
+    a[2] === b[2] && a[3] === b[3] && a[4] === b[4];
+}
+
 // Strip only identical leading/trailing lines. A set difference would lose
 // reordering, duplicate lines and the file to which an edit belongs.
 function changeWindow(before, after) {
@@ -178,7 +189,7 @@ export function reviewEdits(edits, { mode = 'auto', decision } = {}) {
       continue;
     }
     if (existed !== false && (presentationOnly(before, after, path) ||
-        (!decision && jsonSpacingOnly(path, before, after)))) continue;
+        (!decision && (jsonSpacingOnly(path, before, after) || sqlSpacingOnly(path, before, after))))) continue;
     const [oldText, newText] = changeWindow(before, after);
     unexplained.add(path);
     const found = [...choiceSignals(newText + '\n' + oldText, [path]), ...choiceDeltas(oldText, newText, path)];

@@ -103,7 +103,8 @@ export function patchEdits(root, parsed, paths) {
     const before = file.before.replaceAll('\r\n', '\n');
     // The hosts add a terminal line break. Use the same logical change as
     // Write/Edit for matching and for the session's retry fingerprint.
-    return { path, existed: true, before, after: !before.endsWith('\n') && after.endsWith('\n')
+    return { path, existed: true, before, normalizesLines: before !== file.before ||
+      (!before.endsWith('\n') && after.endsWith('\n')), after: !before.endsWith('\n') && after.endsWith('\n')
       ? after.slice(0, -1) : after };
   });
 }

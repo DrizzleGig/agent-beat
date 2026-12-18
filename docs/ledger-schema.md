@@ -1,6 +1,10 @@
-# Ledger schema v3
+# Ledger schemas v4 and v5
 
 See [ADR 0004](adr/0004-decision-receipts.md) for the original receipt model and [ADR 0005](adr/0005-recoverable-forks.md) for v1/v2 compatibility, exact archives and the new file history.
+
+Initialization and standard v1–v3 upgrades use v4. The 0.10.0 CLI offers an explicit `migrate --steps` upgrade to v5. Both formats support ordinary write groups. Only v5 accepts new ordered operations. The version prevents 0.9.0 from silently finalizing a partial result. The upgrade preserves an exact `ledger.vN.original.json`, checks the preview revision and hash under the writer lock, and records the previous hash in the audit trail. File rollback preserves the format.
+
+Pre-release v4 ledgers containing `steps` require a validated upgrade before further writes. A mismatch between receipts and the recorded image remains an integrity error. See [step recovery](execution-and-results.md) for diagnostics and downgrade limits.
 
 ## File
 
@@ -14,7 +18,7 @@ See [ADR 0004](adr/0004-decision-receipts.md) for the original receipt model and
 
 ```jsonc
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "revision": 0,
   "project": {
     "id": "proj_...",
@@ -30,6 +34,7 @@ See [ADR 0004](adr/0004-decision-receipts.md) for the original receipt model and
     "allowFreeText": true,
     "failOpen": true
   },
+  "participation": { "modeByScope": { "default": "auto" } },
   "scopes": [
     { "id": "default", "title": "Default", "status": "active", "createdAt": "..." }
   ],
@@ -121,6 +126,7 @@ Each change appends a row and marks the preceding row superseded. The prior valu
 - `dependsOn` captures prerequisites. `commitRevision` locates each new commitment. `forkedFrom` points to the old decision, independent of data dependencies. `revertedBy` points to the transaction that retired the node.
 - Each `artifacts` group binds a unique operation ID, project, scope, decision, prepared revision and exact target list. A file image contains `existed`, `hash`, `size` and `mode`. The SHA-256 names raw bytes in `snapshots/`. Missing originals have a null hash. `checks` and `results` distinguish a requested assertion from its measured result.
 - `prepared` reserves the original images. `recorded` captures the observed version, including failed checks. `aborted` closes an unchanged preparation. `reverted` retains historical images. Run `verify` for current validity.
+- In a v5 ordered operation, `steps.images` lists expected single-file images. `steps.receipts` lists strictly increasing revisions after preparation. An intermediate receipt leaves the artifact prepared. A complete registration requires one receipt per image, the final receipt at `recordedRevision` and a matching after-image. A partial registration requires `steps.sealed: true`, at least one receipt, a later sealing revision and the image of the last registered step. An aborted operation cannot have a receipt.
 - `transactions` contains committed revert receipts. Each receipt records the affected decisions in reverse order, revision, plan hash, fork ID, fact changes and waived obligations. The confirming channel is `confirmedBy=local-terminal` (CLI) or `local-panel` (loopback panel after previewed hash/revision and typed confirmation). `rollback.json` separately coordinates in-progress replacements. Ordinary access waits for explicit recovery.
 
 ## Obligation

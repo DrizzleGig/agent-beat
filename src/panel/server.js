@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { AgentBeatError, fail } from '../core/errors.js';
 import { loadBoundLedger, bindProject } from '../core/project.js';
-import { SCHEMA_VERSION } from '../core/schema.js';
+import { compareBranch } from '../core/compare.js';
+import { assertCurrentLedger } from '../core/schema.js';
 import { doctor } from '../core/store.js';
 import { errorEnvelope } from '../mcp/errors.js';
 import { PanelAuth } from './auth.js';
@@ -179,9 +180,7 @@ export async function startPanel({
 } = {}) {
   const binding = await bindProject(root);
   const ledger = await loadBoundLedger(binding);
-  if (ledger.schemaVersion !== SCHEMA_VERSION) {
-    fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
-  }
+  assertCurrentLedger(ledger);
   if (!ledger.scopes.some(scope => scope.id === scopeId)) {
     fail('NO_ACTIVE_SCOPE', `scope 不存在：${scopeId}`);
   }
@@ -274,6 +273,19 @@ export async function startPanel({
           return;
         }
         throw error;
+      }
+      return;
+    }
+    if (pathname === '/api/compare') {
+      requireSession(req, res, auth);
+      const { id, expectedRevision } = await readJsonObject(req, 4096);
+      const ledger = await loadBoundLedger(binding);
+      try {
+        const comparison = await compareBranch(binding.root, ledger, { id, scopeId, expectedRevision });
+        sendJson(req, res, 200, { ok: true, comparison });
+      } catch (error) {
+        if (!(error instanceof AgentBeatError)) throw error;
+        sendJson(req, res, writeErrorStatus(error.code), errorEnvelope(error, ledger.revision));
       }
       return;
     }

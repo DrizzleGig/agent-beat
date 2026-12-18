@@ -56,28 +56,44 @@ export function messageChoices(event) {
 // human may review them one at a time, with just one pending ledger decision.
 export function createSuggestions() {
   const sessions = new WeakMap();
-  function list(session, ledger) {
+  const key = hint => digest(JSON.stringify([hint.scopeId, hint.quote, hint.paths, hint.editHash]));
+  const dismissedKey = hint => digest(JSON.stringify([key(hint), hint.messageSeq]));
+  function current(session, ledger) {
     const state = sessions.get(session);
     return state?.project === ledger.project.id && state.sessionId === session.id &&
-      state.revision === ledger.revision ? state.items : [];
+      state.revision === ledger.revision ? state : undefined;
   }
-  function remember(session, ledger, items, revision = ledger.revision) {
+  function list(session, ledger) {
+    return current(session, ledger)?.items ?? [];
+  }
+  function remember(session, ledger, items, revision = ledger.revision, dismissed = []) {
     sessions.set(session, {
       project: ledger.project.id, sessionId: session.id, revision, items: items.slice(0, MAX_HINTS),
+      dismissed: dismissed.slice(-MAX_HINTS),
     });
   }
   function add(session, ledger, batch) {
     if (!session?.id || !batch.length) return;
-    const key = hint => JSON.stringify([hint.scopeId, hint.quote, hint.paths, hint.editHash]);
+    const dismissed = current(session, ledger)?.dismissed ?? [];
     const prior = list(session, ledger);
     const present = new Set(prior.map(key));
-    const additions = batch.filter(item => !present.has(key(item))).map(item => ({ ...item, id: randomUUID() }));
+    const additions = [];
+    for (const item of batch) {
+      const fingerprint = key(item);
+      if (present.has(fingerprint) || dismissed.includes(dismissedKey(item))) continue;
+      present.add(fingerprint);
+      additions.push({ ...item, id: randomUUID() });
+    }
     if (!additions.length) return;
     const items = [...additions, ...prior];
-    remember(session, ledger, [...items.filter(h => h.paths.length), ...items.filter(h => !h.paths.length)]);
+    remember(session, ledger, [...items.filter(h => h.paths.length), ...items.filter(h => !h.paths.length)],
+      ledger.revision, dismissed);
   }
   function dismiss(session, ledger, id) {
-    remember(session, ledger, list(session, ledger).filter(h => h.id !== id));
+    const state = current(session, ledger);
+    const item = state?.items.find(h => h.id === id);
+    if (item) remember(session, ledger, state.items.filter(h => h.id !== id), ledger.revision,
+      [...state.dismissed, dismissedKey(item)]);
   }
   function reviewed(session, ledger, revision, scopeId, consumedId) {
     // Carry forward only unrelated public quotes after an acknowledged human

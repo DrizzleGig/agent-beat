@@ -115,3 +115,17 @@
 **限制**　同一选项的全部变化仍需一次提交，部分落实会提示核验失败。写入检查依赖宿主转发的事件。30 条合成样本中，自动模式漏掉了 16 条重要取舍中的 3 条。样本参与了规则开发，不能据此推断实际使用的准确率。
 
 详见[按行追溯与决策发现](v0.9-development.md) · [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.9.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.9.0)
+
+## 15. 0.10.0 发布说明（2026-12-18）
+
+- 同一个决定可以分步修改单个 UTF-8 文件。中断后用 `agent-beat compile --json` 查看进度。若显示 `awaiting-record`，核对后按原操作号补登记，不必重复写入。中途可以封存部分结果并回退到第一步之前。
+- 在 DSH、独立面板或本地 `agent-beat compare --id <改选节点>` 对照改选前后两次登记的实际文件内容。连续修改同一文件时，可追溯后续登记的版本。
+- 分步执行使用 v5 账本，防止旧版将中间步骤误登记为完成。DSH 会在写入前复核文件和 Git 暂存区，遇到外部修改时保留现场。
+
+**安装与升级**　运行 `npm install -g agent-beat@0.10.0`。请同步更新 CLI、MCP、面板、钩子和 DSH 插件，并重启旧进程。普通 v4 项目无需迁移。v1 至 v3 项目先用 `agent-beat migrate --json` 查看常规升级预览。
+
+**仅在需要分步执行时升级到 v5**　先停用所有旧写入器，运行 `agent-beat migrate --steps --json`，确认后用预览中的修订号和哈希执行 `agent-beat migrate --steps --apply --expected-revision <revision> --expected-hash <hash>`。升级会归档原件。0.9.0 无法读写 v5，回退文件不会降级账本。
+
+**范围**　分步执行限单个已有文件，支持 2 至 8 项顺序明确、可唯一定位的文本替换。结果对照限改选节点与直接原节点。DSH 中断恢复已在隔离环境使用真实宿主和本地模拟模型验证。
+
+详见[分步执行与结果对照](execution-and-results.md) · [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.10.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.10.0)

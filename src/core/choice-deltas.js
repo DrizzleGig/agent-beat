@@ -5,6 +5,8 @@ const prose = [
   ['stance', '建议或立场发生变化', /(?:不予|不再|不)?(?:批准|拒绝|推荐|支持|反对)|\b(?:(?:do not|not) )?(?:approve|reject|recommend|oppose)\b/gi],
   ['audience', '读者或服务对象发生变化', /(?:个人|机构|普通|专业)投资者|(?:青少年|成年|儿童)读者|\b(?:retail|institutional) investors?\b/gi],
   ['retention', '保存期限发生变化', /(?:保存|保留|留存)\s*(?:永久|[一二三四五六七八九十百两\d]+\s*(?:天|日|周|个月|年))|永久(?:保存|保留|留存)|\b(?:retain|keep|store)\b.{0,32}?\b(?:forever|\d+ (?:days?|weeks?|months?|years?))\b/gi],
+  ['population', '样本纳入范围发生变化', /(?:所有|全部|全部有效|仅(?:纳入|保留|统计|包含))[^。！？\r\n]{0,32}?(?:记录|样本|订单|用户)|\b(?:all|only|exclude|include) (?:[a-z]+ ){0,4}(?:records|samples|orders|users)\b/gi],
+  ['invoicing', '开票规则发生变化', /(?:逐笔|每笔|逐单|单独|合并|汇总|按[日周月季年])[^。！？\r\n]{0,16}?(?:开票|发票)|\b(?:monthly|weekly|daily|consolidated|individual) invoices?\b/gi],
 ];
 
 const settings = /(?:^|[,{;\n])[ \t]*(?:export[ \t]+)?(?:(?:const|let|var)[ \t]+)?["']?([a-z_][\w-]{0,63})["']?[ \t]*[:=][ \t]*("[^"\r\n]{1,80}"|'[^'\r\n]{1,80}'|true\b|false\b|null\b|[+-]?\d+(?:\.\d+)?\b)/gi;

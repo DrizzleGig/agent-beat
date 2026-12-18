@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideDecision, ledgerPath, planDecision, readLedger } from '../src/core/index.js';
 import { startPanel } from '../src/panel/server.js';
-import { after as afterBytes, original, setup, pair } from '../scripts/fixture.js';
+import { after as afterBytes, original, setup, pair, answer, op } from '../scripts/fixture.js';
+import { reviewRevert } from '../src/core/rollback.js';
 import { callTool, runCli, startServer } from '../scripts/mcp-fixture.js';
 
 const PANEL_BIN = fileURLToPath(new URL('../bin/agent-beat-panel.js', import.meta.url));
@@ -78,6 +79,32 @@ function state(panel, cookie, extra = {}) {
     body: {},
   });
 }
+
+test('a panel comparison is session-bound, revision-bound, read-only and never included in the state poll', async t => {
+  const { root, id } = await pair(t);
+  const { transaction: { forkId } } = await reviewRevert(root, { id, fork: true }, () => true);
+  await answer(root, forkId);
+  await op(root, forkId, 'prepare');
+  await writeFile(join(root, '接口.txt'), 'fork-only text');
+  await writeFile(join(root, 'new.md'), 'new');
+  const { revision } = await op(root, forkId, 'record');
+  const panel = await startPanel({ root });
+  t.after(() => panel.close());
+  const compare = (headers, extra = {}) => request(panel, { method: 'POST', path: '/api/compare',
+    headers: { Origin: panel.origin, ...headers }, body: { id: forkId, expectedRevision: revision, ...extra } });
+  assert.equal((await compare({})).status, 401);
+  const { cookie } = await establish(panel);
+  assert.equal((await compare({ Cookie: cookie, Origin: 'https://example.org' })).status, 403);
+  assert.doesNotMatch((await state(panel, cookie)).text, /fork-only text/);
+  const stale = await compare({ Cookie: cookie }, { expectedRevision: revision - 1 });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.error.code, 'REVISION_CONFLICT');
+  const result = await compare({ Cookie: cookie });
+  assert.equal(result.status, 200);
+  assert.match(result.text, /fork-only text/);
+  assert.equal(result.json.comparison.files[1].status, 'identical');
+  assert.equal((await readLedger(root)).revision, revision);
+});
 
 function revertPreview(panel, cookie, body, extra = {}) {
   return request(panel, {

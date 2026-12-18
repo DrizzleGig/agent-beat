@@ -1,4 +1,4 @@
-// Current ledger and read compatibility for agent-beat v1/v2/v3.
+// Ordinary projects stay on v4. Only explicit migration enables step writes.
 // Pure Node, no host imports, no I/O.
 import { createHash } from 'node:crypto';
 import { AgentBeatError, fail } from './errors.js';
@@ -6,6 +6,23 @@ import { nowIso } from './ids.js';
 import { DECISION_CONFIRMERS, LOCAL_CONFIRMERS, validateTimeline } from './timeline.js';
 
 export const SCHEMA_VERSION = 4;
+export const STEPS_SCHEMA_VERSION = 5;
+
+// Early development builds stored steps in v4. They must be readable for
+// inspection and migration, but an old writer can still finalize them as a group.
+export function migrationTarget(ledger, steps = false) {
+  if (steps || ledger.schemaVersion === STEPS_SCHEMA_VERSION ||
+      (Array.isArray(ledger.artifacts) && ledger.artifacts.some(a => a?.steps !== undefined))) return STEPS_SCHEMA_VERSION;
+  return SCHEMA_VERSION;
+}
+
+export function assertCurrentLedger(ledger, { steps = false } = {}) {
+  const target = migrationTarget(ledger, steps);
+  if (ledger.schemaVersion === target) return;
+  fail('MIGRATION_REQUIRED', target === STEPS_SCHEMA_VERSION
+    ? '分步执行需要 v5 账本。请停用旧写入器，运行 agent-beat migrate --steps 查看升级预览'
+    : '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
+}
 
 export const DECISION_STATUS = Object.freeze({
   PROPOSED: 'proposed',
@@ -417,8 +434,8 @@ export function validateLedger(data, { verifyHash = true } = {}) {
 
 function checkLedger(data, verifyHash) {
   if (!isPlainObject(data)) fail('LEDGER_CORRUPT', 'ledger 必须是对象');
-  if (![1, 2, 3, SCHEMA_VERSION].includes(data.schemaVersion)) {
-    fail('LEDGER_CORRUPT', `不支持的 schemaVersion：${data.schemaVersion}（当前 ${SCHEMA_VERSION}）`);
+  if (![1, 2, 3, SCHEMA_VERSION, STEPS_SCHEMA_VERSION].includes(data.schemaVersion)) {
+    fail('LEDGER_CORRUPT', `不支持的 schemaVersion：${data.schemaVersion}（最高支持 ${STEPS_SCHEMA_VERSION}）`);
   }
   if (!Number.isSafeInteger(data.revision) || data.revision < 0) fail('LEDGER_CORRUPT', 'revision 必须是非负整数');
   if (!isPlainObject(data.project)) fail('LEDGER_CORRUPT', 'project 必须是对象');

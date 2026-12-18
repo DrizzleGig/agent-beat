@@ -11,7 +11,7 @@ import {
   cloneJson,
   computeLedgerHash,
   emptyLedger,
-  SCHEMA_VERSION,
+  assertCurrentLedger,
   toPosix,
   validateLedger,
 } from './schema.js';
@@ -170,15 +170,18 @@ export async function mutateLedger(root, mutate, { expectedRevision, transaction
   return changeLedger(root, mutate, expectedRevision, undefined, transaction);
 }
 
-export async function migrateLedger(root, { apply = false, expectedRevision, expectedHash } = {}) {
-  if (apply === false) return { ...describeMigration(await readLedger(root)), applied: false };
+export async function migrateLedger(root, { apply = false, steps = false, expectedRevision, expectedHash } = {}) {
+  if (apply === false) return { ...describeMigration(await readLedger(root), steps), applied: false };
   if (apply !== true || expectedRevision === undefined || typeof expectedHash !== 'string'
       || !/^[0-9a-f]{64}$/.test(expectedHash)) {
     fail('INVALID_INPUT', '执行升级需要预览中的 expectedRevision 和 expectedHash');
   }
   const version = (await readLedger(root)).schemaVersion;
   const archive = join(ledgerDir(root), `ledger.v${version}.original.json`);
-  const { ledger, result } = await changeLedger(root, draft => upgradeLedger(draft, expectedHash), expectedRevision, archive);
+  const { ledger, result } = await changeLedger(root, draft => {
+    if (draft.schemaVersion !== version) fail('REVISION_CONFLICT', '账本格式已变化，请重新预览');
+    return upgradeLedger(draft, expectedHash, steps);
+  }, expectedRevision, archive);
   return { ...result, applied: true, archive, revision: ledger.revision, hash: ledger.integrity.ledgerHash };
 }
 
@@ -191,9 +194,7 @@ async function changeLedger(root, mutate, expectedRevision, archive, transaction
   if (!existsSync(file)) notInitialized(file);
   return withWriter(absoluteRoot, async (lock) => {
     const { data: current, raw } = await readSnapshot(absoluteRoot);
-    if (current.schemaVersion !== SCHEMA_VERSION && !archive) {
-      fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
-    }
+    if (!archive) assertCurrentLedger(current);
     if (expectedRevision !== undefined && expectedRevision !== current.revision) {
       fail('REVISION_CONFLICT', `预期版本 ${expectedRevision}，当前版本 ${current.revision}，请刷新后重试`, {
         expectedRevision, actualRevision: current.revision,
@@ -213,6 +214,7 @@ async function changeLedger(root, mutate, expectedRevision, archive, transaction
     if (draft.revision !== current.revision || (!archive && draft.schemaVersion !== current.schemaVersion)) {
       fail('LEDGER_CORRUPT', 'mutate 回调不能修改 revision 或 schemaVersion');
     }
+    assertCurrentLedger(draft);
     if (!Array.isArray(draft.audit) || !isDeepStrictEqual(draft.audit.slice(0, current.audit.length), current.audit)) {
       fail('LEDGER_CORRUPT', '已有审计记录只能保留，不能删改或重排');
     }

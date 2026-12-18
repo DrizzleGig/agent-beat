@@ -9,7 +9,7 @@ import { inspectOperationSync } from '../domains/code/operations.js';
 import { fail } from './errors.js';
 import { pathKey } from './paths.js';
 import { evaluateGate } from './policy.js';
-import { SCHEMA_VERSION, toPosix, validateLedger } from './schema.js';
+import { assertCurrentLedger, toPosix, validateLedger } from './schema.js';
 
 export function readLedgerSync(root = process.cwd()) {
   const absolute = resolve(root);
@@ -63,9 +63,7 @@ export function gateProjectSync(root, input = {}) {
 }
 
 export function evaluateSync(root, { scopeId = 'default', tool = null, path = null, paths }, ledger, observe) {
-  if (ledger.schemaVersion !== SCHEMA_VERSION) {
-    fail('MIGRATION_REQUIRED', '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
-  }
+  assertCurrentLedger(ledger);
   let operation;
   try {
     operation = inspectOperationSync(root, { tool, path, paths });

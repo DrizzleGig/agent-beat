@@ -1,5 +1,6 @@
 // Risk classification and the Phase 0 gate. No I/O.
 import { reviewEdits } from './edit-review.js';
+import { stepEditProblem } from './steps.js';
 import { getParticipationMode } from './decision-points.js';
 import { fail } from './errors.js';
 import { pathKey } from './paths.js';
@@ -144,7 +145,16 @@ export function evaluateGate(input) {
     ? ledger.decisions.find(d => d.id === verdict.decisionIds[0] && d.scopeId === verdict.scopeId) : null;
   if (!verdict.allowed && (!decision || ledger.artifacts.some(a =>
     a.decisionId === decision.id && a.status === 'recorded'))) return verdict;
-  const signals = reviewEdits(observe?.(), { mode, decision });
+  const steps = decision && ledger.artifacts.find(a => a.decisionId === decision.id && a.status === 'prepared' && a.steps);
+  const edits = observe?.();
+  if (steps) {
+    const code = stepEditProblem(steps, edits);
+    if (!code) return verdict;
+    return { ...verdict, allowed: false, code, action: 'gate', message: code === 'ARTIFACT_DRIFT'
+      ? '文件与上次登记不同，请先用 beat_compile 区分待登记步骤和外部修改。'
+      : '仅允许按顺序落实下一项已选变化，请先用 beat_compile 核对进度。' };
+  }
+  const signals = reviewEdits(edits, { mode, decision });
   if (!signals.length) return verdict;
   return { ...verdict, allowed: false, code: 'DECISION_REQUIRED', action: 'ask', signals,
     message: '写入已暂停。' + signals.map(s => s.label).join('、') + '。请用 beat_plan 提交取舍和目标，或仅应用已选方案的 from → to 差分。' };

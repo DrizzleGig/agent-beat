@@ -7,9 +7,10 @@ import { newAuditId, nowIso } from './ids.js';
 import { mutateLedger } from './ledger.js';
 import { pathKey, relativePath } from './paths.js';
 import { evaluateGate } from './policy.js';
-import { normalizeEvidenceList } from './schema.js';
+import { assertCurrentLedger, normalizeEvidenceList } from './schema.js';
 import { currentImage, expectImage, gitState, readBlob } from './snapshots.js';
 import { MAX_FILE_BYTES, OPERATION, sameImage } from './timeline.js';
+import { planSteps, stepImages } from './steps.js';
 
 export const fileKey = path => pathKey(relativePath(path));
 export const hasOutputs = d => Boolean(d.chosen?.changes?.length && d.paths?.length);
@@ -47,16 +48,21 @@ export async function verifyInputs(root, decision, files = []) {
   return verifyEvidence(root, decision, source);
 }
 
-export async function checkPrepared(root, ledger, artifact) {
+async function checkInputsAndIndex(root, ledger, artifact) {
   const d = ledger.decisions.find(d => d.id === artifact.decisionId);
   assertEligible(ledger, d);
-  await verifyEvidence(root, d);
-  for (const { path, before } of artifact.files) {
-    await readBlob(root, before);
-    await expectImage(root, path, before);
-  }
+  if (artifact.steps) await verifyInputs(root, d, artifact.files);
+  else await verifyEvidence(root, d);
+  for (const { before } of artifact.files) await readBlob(root, before);
   const git = await gitState(root, artifact.files);
   if (!isDeepStrictEqual(git, artifact.gitBefore)) fail('GIT_CHANGED', '写前登记后暂存区已改变');
+}
+
+export async function checkPrepared(root, ledger, artifact) {
+  await checkInputsAndIndex(root, ledger, artifact);
+  for (const { path, before } of artifact.files) {
+    await expectImage(root, path, artifact.steps ? stepImages(artifact).current : before);
+  }
 }
 
 async function prepare(root, ledger, d, operationId, checks) {
@@ -88,12 +94,13 @@ async function prepare(root, ledger, d, operationId, checks) {
   return artifact;
 }
 
-async function record(root, d, artifact, revision) {
+async function record(root, d, artifact, revision, expected) {
   const { files, checks } = artifact;
   await verifyInputs(root, d, files);
   for (const f of files) {
     await readBlob(root, f.before);
     f.after = await currentImage(root, f.path, { save: true });
+    if (expected && !sameImage(expected, f.after)) fail('ARTIFACT_DRIFT', '文件与分步登记不一致');
     if (!f.after.existed) fail('ARTIFACT_MISSING', '缺少写后目标，不接受删除', { path: f.path });
   }
   if (files.every(f => sameImage(f.before, f.after))) fail('NO_ARTIFACT_CHANGE', '尚未观察到文件变化');
@@ -112,9 +119,10 @@ async function record(root, d, artifact, revision) {
 }
 
 export async function artifactOperation(root, { id, operationId, phase, checks, expectedRevision } = {}) {
+  const preparing = phase === 'prepare' || phase === 'prepare-steps';
   if (typeof operationId !== 'string' || !OPERATION.test(operationId) || !id ||
-      !['prepare', 'record', 'abort'].includes(phase) || (phase !== 'prepare' && checks !== undefined)) {
-    fail('INVALID_INPUT', '需要决策编号、操作编号和 prepare / record / abort。仅 prepare 可传检查项');
+      (!preparing && !['record', 'abort', 'seal'].includes(phase)) || (!preparing && checks !== undefined)) {
+    fail('INVALID_INPUT', '需要决策编号、操作编号和 prepare / prepare-steps / record / seal / abort。仅准备时可传检查项');
   }
   const specs = normalizeEvidenceList(checks);
   if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
@@ -123,26 +131,61 @@ export async function artifactOperation(root, { id, operationId, phase, checks, 
   const { ledger, result } = await mutateLedger(root, async draft => {
     let artifact = draft.artifacts.find(a => a.id === operationId);
     const d = draft.decisions.find(row => row.id === id);
-    if (artifact && (artifact.decisionId !== id || (phase === 'prepare' && !isDeepStrictEqual(specs, artifact.checks)))) {
+    if (artifact && (artifact.decisionId !== id || (preparing &&
+        (!isDeepStrictEqual(specs, artifact.checks) || Boolean(artifact.steps) !== (phase === 'prepare-steps'))))) {
       fail('INVALID_INPUT', '操作编号已经绑定其他决定或检查条件');
     }
-    if (artifact && (phase === 'prepare' || (phase === 'record' && artifact.recordedRevision) ||
+    if (artifact && (preparing || (phase === 'record' && artifact.recordedRevision) ||
+        (phase === 'seal' && artifact.steps?.sealed) ||
         (phase === 'abort' && artifact.status === 'aborted'))) return { artifact, replay: true };
     if (expectedRevision !== undefined && expectedRevision !== draft.revision) {
+      if (phase === 'record' && artifact?.status === 'prepared' && artifact.steps?.receipts.length &&
+          expectedRevision < draft.revision &&
+          sameImage(await currentImage(root, artifact.files[0].path), stepImages(artifact).current)) {
+        return { artifact, replay: true };
+      }
       fail('REVISION_CONFLICT', '产物操作的账本版本不一致', { expectedRevision, actualRevision: draft.revision });
     }
-    if (phase === 'prepare') {
+    if (preparing) {
+      if (phase === 'prepare-steps') assertCurrentLedger(draft, { steps: true });
       artifact = await prepare(root, draft, d, operationId, specs);
+      if (phase === 'prepare-steps') artifact.steps = await planSteps(root, d, artifact.files);
     } else {
       if (artifact?.status !== 'prepared') fail('ARTIFACT_REQUIRED', '当前操作缺少有效的写前快照');
       if (phase === 'abort') {
+        if (artifact.steps?.receipts.length) fail('ARTIFACT_CONFLICT', '已有分步登记，请先封存再预览回退');
         for (const f of artifact.files) await expectImage(root, f.path, f.before);
         artifact.status = 'aborted';
+      } else if (artifact.steps) {
+        const { current, next } = stepImages(artifact);
+        const { receipts, images } = artifact.steps;
+        const path = artifact.files[0].path;
+        const revision = draft.revision + 1;
+        if (phase === 'seal') {
+          if (!receipts.length) fail('NO_ARTIFACT_CHANGE', '没有可封存的已登记步骤');
+          await checkPrepared(root, draft, artifact);
+          artifact.steps.sealed = true;
+          await record(root, d, artifact, revision, current);
+        } else {
+          await checkInputsAndIndex(root, draft, artifact);
+          const actual = await currentImage(root, path);
+          if (sameImage(current, actual)) {
+            if (receipts.length) return { artifact, replay: true };
+            fail('NO_ARTIFACT_CHANGE', '尚未观察到第一步写入');
+          }
+          if (!sameImage(next, actual)) fail('ARTIFACT_DRIFT', '与预期步骤不同，请保留现场并核对');
+          receipts.push(revision);
+          if (receipts.length === images.length) await record(root, d, artifact, revision, next);
+          else await expectImage(root, path, next);
+        }
+      } else if (phase === 'seal') {
+        fail('INVALID_INPUT', '仅分步操作可封存');
       } else {
         await record(root, d, artifact, draft.revision + 1);
       }
     }
-    draft.audit.push({ id: newAuditId(draft.audit), action: 'artifact-' + phase, target: id,
+    const action = phase === 'record' && artifact.status === 'prepared' ? 'step' : phase;
+    draft.audit.push({ id: newAuditId(draft.audit), action: 'artifact-' + action, target: id,
       reason: operationId, at: nowIso(), actor: { host: 'cli', agentId: null } });
     return { artifact, replay: false };
   });
@@ -175,6 +218,9 @@ export async function verifyOutputs(root, d, artifact) {
   // Also covers manually recorded and older outputs. Keep mismatched bytes
   // recoverable, but never tell a subsequent conversation they were verified.
   const outputs = { operationId: artifact.id, files: artifact.files, checks, verified: true };
+  if (artifact.steps?.sealed) {
+    fail('OUTPUT_MISMATCH', '分步操作仅封存了部分变化', { locations: locateChanges(edits, d, false) });
+  }
   if (literal) {
     const options = { mode: d.routing?.mode, decision: d };
     if (edits.length !== artifact.files.length) {

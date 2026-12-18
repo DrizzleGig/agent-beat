@@ -11,12 +11,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { fail } from '../../core/errors.js';
-import { digest } from '../../core/snapshots.js';
+import { checkGitIndexSync, digest } from '../../core/snapshots.js';
 import { checkBaseline, fileVersions, toolEdits } from '../write-observation.js';
 import { denyUncovered, mayWrite } from '../uncovered.js';
 import { messageChoices, createSuggestions, publicText } from './observation.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { artifactFor, artifactOperation } from '../../core/artifacts.js';
+import { stepImages } from '../../core/steps.js';
 import { gateProject, verifyDecision } from '../../core/decisions.js';
 import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
@@ -474,6 +475,7 @@ export function createHostAdapter(ctx, config = {}) {
       await claimDshArtifactLease(project.root, { operationId, ownerId });
       claims.set(exec, {
         root: project.root, scopeId: options.scopeId, decisionId, operationId, ownerId,
+        stepped: Boolean(artifact?.steps),
         tool: exec.name, gateInput, targets, paths: targets.paths, cwd: project.cwd,
         revision: checked.revision, signature, projectId: ledger.project.id,
       });
@@ -520,7 +522,9 @@ export function createHostAdapter(ctx, config = {}) {
         verdict = evaluateSync(claim.root, { scopeId: options.scopeId, ...claim.gateInput }, ledger, () => {
           if (claim.operationId) {
             const artifact = ledger.artifacts.find(a => a.id === claim.operationId && a.status === 'prepared');
-            if (artifact) checkBaseline(claim.root, artifact.files);
+            if (artifact?.steps) checkGitIndexSync(claim.root, artifact.gitBefore);
+            if (artifact) checkBaseline(claim.root, artifact.steps ?
+              [{ path: artifact.files[0].path, before: stepImages(artifact).current }] : artifact.files);
           } else if (claim.versions !== fileVersions(claim.root, claim.paths)) {
             fail('ARTIFACT_DRIFT', SAFE_MESSAGES.ARTIFACT_DRIFT);
           }
@@ -583,6 +587,7 @@ export function createHostAdapter(ctx, config = {}) {
   async function finalizeClaim(exec, claim, result, next) {
     if (exec.signal?.aborted) return next();
     const abortPrepared = async () => {
+      if (claim.stepped) return;
       try {
         await artifactOperation(claim.root, {
           id: claim.decisionId, operationId: claim.operationId, phase: 'abort',
@@ -607,8 +612,9 @@ export function createHostAdapter(ctx, config = {}) {
     try {
       const outcome = await artifactOperation(claim.root, {
         id: claim.decisionId, operationId: claim.operationId, phase: 'record',
+        ...(claim.stepped && { expectedRevision: claim.revision }),
       });
-      if (outcome?.replay === true) return next();
+      if (outcome?.replay === true || outcome.artifact.status !== 'recorded') return next();
       recorded = true;
       await verifyDecision(claim.root, claim.decisionId).catch(() => {});
     } catch (error) {
@@ -618,7 +624,9 @@ export function createHostAdapter(ctx, config = {}) {
       // A snapshot/drift/check failure stays in the ledger for human review.
       // Never hide the host tool's own result.
     }
-    if (recorded) {
+    // The last step cannot represent the start of a multi-call edit. Keep
+    // the verified creation boundary or fall back to a local file revert.
+    if (recorded && !claim.stepped) {
       try {
         const session = exec.agent?.session;
         if (session && typeof session.readEvents === 'function' && typeof session.id === 'string') {

@@ -232,6 +232,7 @@ function artifactView(result) {
       id: artifact.id,
       decisionId: artifact.decisionId,
       status: artifact.status,
+      ...(artifact.steps && { completed: artifact.steps.receipts.length, total: artifact.steps.images.length }),
       files: artifact.files.map(file => ({
         path: file.path,
         before: imageView(file.before),

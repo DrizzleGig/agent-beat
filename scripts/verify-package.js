@@ -63,6 +63,15 @@ async function main() {
     const listed = await client.listTools();
     const status = await client.callTool({ name: 'beat_status', arguments: {} });
     const payload = JSON.parse(status.content.find(item => item.type === 'text').text);
+    const migrate = args => JSON.parse(run(process.execPath,
+      [cliBin, 'migrate', '--steps', '--json', ...args], { cwd: project }).stdout);
+    const preview = migrate([]);
+    const upgrade = migrate(['--apply', '--expected-revision', String(preview.revision), '--expected-hash', preview.hash]);
+    const refreshed = await client.callTool({ name: 'beat_status', arguments: {} });
+    const after = JSON.parse(refreshed.content.find(item => item.type === 'text').text);
+    const stepUpgrade = payload.schemaVersion === 4 && preview.from === 4 && preview.to === 5 && !preview.applied &&
+      upgrade.applied && upgrade.revision === 1 && after.schemaVersion === 5 &&
+      after.revision === upgrade.revision && after.migrationRequired === false;
     const modernTransport = new StdioClientTransport({
       command: process.execPath,
       args: [serverBin, '--root', project],
@@ -93,7 +102,7 @@ async function main() {
       ok: existsSync(skill) && existsSync(panelBin) && Boolean(dshPatch) && existsSync(dshPatch) &&
         Boolean(dshEntry) && existsSync(dshEntry) && existsSync(dshLocale) &&
         listed.tools.length === 10 && modernTools.tools.length === 10 &&
-        payload.revision === 0 && legacyProtocol === '2025-11-25' &&
+        payload.revision === 0 && stepUpgrade && legacyProtocol === '2025-11-25' &&
         modernProtocol === '2026-07-28',
       packageFiles: info.files.length,
       installed: packageDir,
@@ -103,6 +112,7 @@ async function main() {
       dshEntryLoadable: dshEntryLoad.stdout.trim() === 'ok',
       tools: listed.tools.map(tool => tool.name),
       revision: payload.revision,
+      stepUpgrade,
       protocols: {
         legacy: legacyProtocol,
         modern: modernProtocol,

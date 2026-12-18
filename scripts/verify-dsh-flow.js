@@ -15,6 +15,7 @@ import { initLedger, readLedger, verifyDecision } from '../src/core/index.js';
 import { reviewDecision } from '../src/core/requests.js';
 import { readDshAnchors } from '../src/hosts/dsh/anchors.js';
 import { assertIsolatedTestHome } from './dsh-test-home.js';
+import { receivedAgentBeatSkill, sse, textEvents, toolEvents } from './dsh-messages.js';
 
 const testHome = process.env.DSH_TEST_HOME;
 const profile = process.env.DSH_TEST_FLOW_PROFILE ?? 'agentbeat-flow';
@@ -67,45 +68,6 @@ try {
   };
   const requestLog = [];
 
-  const sse = (res, events) => {
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive',
-    });
-    for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    res.end();
-  };
-  const messageStart = id => ['message_start', {
-    type: 'message_start',
-    message: {
-      id, type: 'message', role: 'assistant', model: 'deepseek-flash', content: [],
-      stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 },
-    },
-  }];
-  const messageDelta = stopReason => ['message_delta', {
-    type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 12 },
-  }];
-  const stop = ['message_stop', { type: 'message_stop' }];
-  const textEvents = (id, text) => [
-    messageStart(id),
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    messageDelta('end_turn'), stop,
-  ];
-  const toolEvents = (id, toolName, input) => [
-    messageStart(id),
-    ['content_block_start', {
-      type: 'content_block_start', index: 0,
-      content_block: { type: 'tool_use', id, name: toolName, input: {} },
-    }],
-    ['content_block_delta', {
-      type: 'content_block_delta', index: 0,
-      delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) },
-    }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    messageDelta('tool_use'), stop,
-  ];
-
   server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/messages') {
@@ -132,9 +94,7 @@ try {
         return;
       }
       if (agentRequests === 2) {
-        observations.skillLoaded = bodyText.includes('<skill_content') &&
-          bodyText.includes('agent-beat keeps the important choices') &&
-          bodyText.includes('procedural guidance only');
+        observations.skillLoaded = receivedAgentBeatSkill(body.messages);
         sse(res, toolEvents('msg_plan', 'mcp__agentbeat__beat_plan', planInput));
         return;
       }

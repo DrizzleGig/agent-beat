@@ -8,13 +8,20 @@ import { initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { authorizeAuto } from '../src/core/delegations.js';
 import { setParticipationMode } from '../src/core/decision-points.js';
 import { createHostAdapter } from '../src/hosts/dsh/index.js';
+import { reviewedTasks } from './reviewed-tasks.js';
 
 const source = process.argv[2] ?? new URL('./decision-samples.json', import.meta.url);
-const samples = JSON.parse((await readFile(source, 'utf8')).replace(/^\uFEFF/, ''));
+let input;
+try { input = JSON.parse((await readFile(source, 'utf8')).replace(/^\uFEFF/, '')); }
+catch { throw new Error('Cannot read decision sample JSON'); }
+const reviewed = Array.isArray(input) ? null : reviewedTasks(input, process.argv[3]);
+if (!reviewed && process.argv[3]) throw new Error('Task split requires a reviewed task file');
+const samples = reviewed?.samples ?? input;
 assert.ok(Array.isArray(samples) && samples.length);
 assert.equal(new Set(samples.map(s => s.id)).size, samples.length);
 const counts = () => ({ misses: [], falseAlarms: [], retries: 0, duplicateCards: 0 });
-const report = { version: 2, source: process.argv[2] ? 'external' : 'synthetic',
+const report = { version: 2, source: reviewed ? 'external-declared' : process.argv[2] ? 'external' : 'synthetic',
+  ...(reviewed && { observations: reviewed.summary }),
   material: samples.filter(s => s.ask).length, routine: samples.filter(s => !s.ask).length,
   unplanned: { auto: counts(), critical: counts(), every: counts() },
   proposed: { critical: counts() } };
@@ -82,7 +89,7 @@ async function replay(root, sample) {
 for (const sample of samples) {
   assert.equal(typeof sample.ask, 'boolean');
   for (const field of ['id', 'from', 'to']) assert.equal(typeof sample[field], 'string');
-  assert.notEqual(sample.from, sample.to);
+  assert.ok(sample.from !== sample.to, 'Expected distinct input and output');
   const root = await mkdtemp(join(tmpdir(), 'agent-beat-eval-'));
   try { await replay(root, sample); }
   finally { await rm(root, { recursive: true, force: true }); }

@@ -72,6 +72,7 @@ const mcpPatch = [
 const profilePlan = [
   { name: 'agentbeat-test', bundle: true },
   { name: 'agentbeat-guard', bundle: true, plugin: 'dsh-guard-mutator', row: 'agent-beat-guard-mutator' },
+  { name: 'agentbeat-steps', bundle: true, plugin: 'dsh-step-probe', row: 'agent-beat-step-probe' },
   { name: 'agentbeat-mcp-skill', mcp: true },
   { name: 'agentbeat-flow', bundle: true, mcp: true },
   { name: 'agentbeat-fork-probe', plugin: 'dsh-fork-probe', row: 'agent-beat-fork-probe' },

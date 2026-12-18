@@ -831,6 +831,17 @@ test('an expired artifact lease is reclaimable by another owner', async t => {
   assert.equal((await readDshAnchors(root)).leases.length, 0);
 });
 
+test('claiming a different operation clears abandoned leases and preserves concurrent owners', async t => {
+  const root = await setup(t);
+  const active = await claimDshArtifactLease(root, { operationId: 'active', ownerId: 'keep' });
+  await claimDshArtifactLease(root, { operationId: 'finished-by-cli', ownerId: 'old', ttlMs: 5 });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const fresh = await claimDshArtifactLease(root, { operationId: 'another', ownerId: 'new' });
+  assert.deepEqual((await readDshAnchors(root)).leases, [active, fresh]);
+  await assert.rejects(claimDshArtifactLease(root, { operationId: 'active', ownerId: 'race' }),
+    { code: 'ARTIFACT_CONFLICT' });
+});
+
 test('the last guard detects user edits between preparation and dispatch', async t => {
   const root = await setup(t);
   await choose(root);

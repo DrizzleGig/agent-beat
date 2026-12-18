@@ -11,6 +11,7 @@ const TIMELINE = {
   redisplay: '重新展示', draft: '保存草稿', commit: '确认决定', cancel: '取消',
   'auto-choice': '自动采用', superseded: '请求已被替换', expired: '请求过期',
   'artifact-prepare': '准备写前快照', 'artifact-record': '登记实际文件',
+  'artifact-prepare-steps': '准备分步执行', 'artifact-step': '登记步骤', 'artifact-seal': '封存部分结果',
   'artifact-abort': '放弃产物操作', revert: '执行回退', fork: '创建改选分支',
   migrate: '升级账本',
 };
@@ -33,6 +34,7 @@ let rotateTimer = null;
 let loading = false;
 let lastRevision = null;
 let preview = null;
+let comparison = null;
 let health = null;
 let applying = false;
 
@@ -933,7 +935,48 @@ function renderPreviewResult(section, state) {
     'agent-beat revert --id ' + plan.decisionId + (plan.fork ? ' --fork' : '') + ' --apply');
 }
 
+function renderComparison(section, node) {
+  const toggle = add(section, 'button', 'ghost', comparison ? '收起文件对照' : '对照两次登记结果');
+  toggle.addEventListener('click', async () => {
+    if (comparison) { comparison = null; renderDetail(); return; }
+    const revision = snapshot.revision;
+    const request = { id: node.id, revision };
+    comparison = request;
+    renderDetail();
+    const { status, data } = await api('/api/compare', { id: node.id, expectedRevision: revision });
+    if (comparison !== request || selected !== node.id || snapshot?.revision !== revision) return;
+    if (data?.ok) request.result = data.comparison;
+    else request.error = errorMessage(status, data);
+    renderDetail();
+  });
+  if (!comparison) return;
+  if (!comparison.result) return add(section, 'p', 'small', comparison.error ?? '正在读取登记结果…');
+  const result = comparison.result;
+  add(section, 'p', 'small muted', '仅显示变化行，行号属于各自版本。');
+  for (const f of result.files) {
+    const box = add(section, 'div', 'row');
+    add(box, 'strong', null, f.path);
+    if (!f.sameBaseline) add(box, 'p', 'small', '两条路线的起始文件不同');
+    if (f.modeChanged) add(box, 'p', 'small', '文件权限不同');
+    if (f.current === false) add(box, 'p', 'small', '工作区与改选登记版本不同');
+    if (f.status !== 'changed') {
+      add(box, 'p', 'small', ({ identical: '内容相同', binary: '非 UTF-8 文本，内容不同', limit: '超出对照上限' })[f.status]);
+      continue;
+    }
+    const titles = add(box, 'div', 'output-pair small');
+    add(titles, 'strong', null, '原路线 ' + result.left + ' · −' + f.removed);
+    add(titles, 'strong', null, '改选 ' + result.right + ' · +' + f.added);
+    for (const r of f.rows) {
+      const pair = add(box, 'div', 'output-pair');
+      for (const c of [r.left, r.right]) add(pair, 'code', null,
+        c ? c.line + '  ' + c.text + (c.clipped ? '…' : '') + '  · ' + c.ending : '—');
+    }
+    if (f.truncated) add(box, 'p', 'small muted', '仅显示部分差异');
+  }
+}
+
 function renderDetail() {
+  if (comparison && (comparison.id !== selected || comparison.revision !== snapshot?.revision)) comparison = null;
   const body = $('detail');
   clear(body);
   const node = snapshot.tree.nodes.find(item => item.id === selected);
@@ -994,7 +1037,16 @@ function renderDetail() {
 
   const files = add(body, 'section');
   add(files, 'h3', null, '文件与写后结果');
+  if (node.forkedFrom && ['recorded', 'reverted'].includes(node.artifactStatus)) renderComparison(files, node);
   const output = snapshot.context.outputs.find(item => item.decisionId === node.id);
+  if (output?.progress) {
+    const p = output.progress;
+    add(files, 'strong', null, '已登记 ' + p.completed + ' / ' + p.total + ' 项');
+    if (p.fileState === 'awaiting-record') add(files, 'p', null, '下一步已写入，请先登记，无需重复执行。');
+    if (p.fileState === 'conflict') add(files, 'p', null, '内容与分步记录不符，请先核对外部修改。');
+    for (const f of p.fields) add(files, 'div', 'small',
+      ({ applied: '已登记', next: '下一步', pending: '未执行' })[f.state] + ' · ' + f.entity + '.' + f.key);
+  }
   if (node.paths?.length) {
     for (const path of node.paths) {
       const file = node.files?.find(item => item.path === path);
@@ -1007,6 +1059,16 @@ function renderDetail() {
       if (output) add(line, 'span', outputClass(output.status), OUTPUT[output.status] || output.status);
       else add(line, 'span', 'badge', ARTIFACT[node.artifactStatus] || '声明目标');
       if (output?.problem) add(row, 'div', 'small muted', '当前问题 · ' + output.problem);
+      for (const link of output?.history ?? []) {
+        if (link.path !== path) continue;
+        const chain = add(row, 'div', 'small');
+        add(chain, 'span', null, '后续登记 ');
+        nodeLink(chain, link.nextDecisionId);
+        if (link.latestDecisionId !== link.nextDecisionId) nodeLink(chain, link.latestDecisionId);
+        add(chain, 'span', null, link.current ? ' · 工作区与最新登记一致' : ' · 请核对工作区变化');
+        for (const l of link.locations ?? []) add(row, 'div', 'small muted',
+          l.entity + '.' + l.key + ' · 旧版第 ' + l.startLine + (l.endLine === l.startLine ? '' : '–' + l.endLine) + ' 行');
+      }
       for (const loc of output?.locations ?? []) {
         if (loc.path !== path) continue;
         const span = loc.after ?? loc.before;
