@@ -250,5 +250,81 @@ test('a two-field choice is atomic and a manually recorded partial output stays 
   const view = buildWorkbenchSnapshot(await readLedger(root), { outputs });
   assert.equal(view.decisions[0].artifactStatus, 'recorded');
   assert.equal(view.decisions[0].verification.status, 'unmatched');
+  assert.deepEqual(outputs[0].locations.map(l => [l.key, l.state, l.after.startLine]),
+    [['view', 'applied', 1], ['audience', 'unchanged', 2]]);
+  assert.deepEqual(view.decisions[0].verification.locations, outputs[0].locations);
+  assert.ok(!JSON.stringify(outputs[0].locations).includes('投资者'));
   assert.deepEqual((await previewRevert(root, { id: decision.id, fork: true })).files.map(f => f.path), [path]);
+});
+
+test('verified locations account for inserted lines, patch line endings and option order, never persist after drift', async t => {
+  const { root } = await fixture(t, '开头\r\n旧句\r\n保密内容\r\n最后一项\r\n');
+  const data = proposal([['last', '最后一项', '末项'], ['summary', '旧句', '首行\n次行']]);
+  const { decision } = await planDecision(root, data);
+  await answer(root, decision.id);
+  await op(root, decision.id, 'prepare');
+  await writeFile(join(root, path), '开头\r\n首行\r\n次行\r\n保密内容\r\n末项\r\n');
+  await op(root, decision.id, 'record');
+  const before = await readLedger(root);
+  const { outputs } = await compileContext(root);
+  const range = (startLine, endLine = startLine) => ({ startLine, endLine });
+  assert.equal(outputs[0].verified, true);
+  assert.deepEqual(outputs[0].locations, [
+    { entity: 'doc', key: 'last', path, state: 'applied', before: range(4), after: range(5) },
+    { entity: 'doc', key: 'summary', path, state: 'applied', before: range(2), after: range(2, 3) },
+  ]);
+  assert.equal(JSON.stringify(outputs).includes('保密内容'), false);
+  assert.deepEqual((await verifyDecision(root, decision.id)).outputs.locations, outputs[0].locations);
+  assert.equal(buildWorkbenchSnapshot(before).decisions[0].verification.locations, undefined);
+  await writeFile(join(root, path), '人工改过\n');
+  const drift = await compileContext(root);
+  assert.equal(drift.outputs[0].problem, 'ARTIFACT_DRIFT');
+  assert.equal(drift.outputs[0].locations, undefined);
+  assert.equal(buildWorkbenchSnapshot(before, drift).decisions[0].verification.locations, undefined);
+  assert.deepEqual(await readLedger(root), before);
+});
+
+test('auto can locate a literal API version without inventing positions for a broader implementation', async t => {
+  for (const [result, exact] of [['v2\n', true], ['version = 2\n', false]]) {
+    const { root } = await fixture(t, 'v1\n', 'auto');
+    const id = await choose(root, { paths: [path] });
+    await op(root, id, 'prepare');
+    await writeFile(join(root, path), result);
+    await op(root, id, 'record');
+    const [output] = (await compileContext(root)).outputs;
+    assert.equal(output.verified, true);
+    if (exact) assert.equal(output.locations[0].after.startLine, 1);
+    else assert.equal(output.locations, undefined);
+  }
+});
+
+test('unexplained bytes or ambiguous text never yield a field location', async t => {
+  for (const [initial, result] of [['A B', 'C B extra'], ['A A B', 'C A B'], ['A B', 'C B\0']]) {
+    const { root } = await fixture(t, initial);
+    const { decision } = await planDecision(root, proposal([['one', 'A', 'C'], ['two', 'B', 'D']]));
+    await answer(root, decision.id);
+    await op(root, decision.id, 'prepare');
+    await writeFile(join(root, path), result);
+    await op(root, decision.id, 'record');
+    const [output] = (await compileContext(root)).outputs;
+    assert.equal(output.status, 'unmatched');
+    assert.equal(output.locations, undefined);
+  }
+});
+
+test('a grouped decision maps each change to its own file and removals have no current line', async t => {
+  const { root } = await fixture(t, 'first\nobsolete\nend\n');
+  await writeFile(join(root, 'appendix.md'), 'other\n');
+  const data = proposal([['one', 'obsolete\n', ''], ['two', 'other', 'updated']]);
+  data.paths.push('appendix.md');
+  const { decision } = await planDecision(root, data);
+  await answer(root, decision.id);
+  await op(root, decision.id, 'prepare');
+  await writeFile(join(root, path), 'first\nend\n');
+  await writeFile(join(root, 'appendix.md'), 'updated\n');
+  await op(root, decision.id, 'record');
+  const [output] = (await compileContext(root)).outputs;
+  assert.equal(output.verified, true);
+  assert.deepEqual(output.locations.map(l => [l.key, l.path, l.before.startLine, l.before.endLine, l.after]),
+    [['one', path, 2, 2, null], ['two', 'appendix.md', 1, 1, { startLine: 1, endLine: 1 }]]);
 });

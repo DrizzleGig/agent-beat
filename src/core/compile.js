@@ -126,13 +126,17 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
     const artifact = artifactFor(ledger, decision.id);
     if (artifact?.status !== 'recorded') continue;
     try {
-      await verifyOutputs(root, decision, artifact);
+      const { outputs } = await verifyOutputs(root, decision, artifact);
+      if (outputs.locations) output.locations = outputs.locations;
       output.status = 'verified';
       output.verified = true;
     } catch (error) {
       if (!error?.code) throw error;
       output.verified = false;
       output.problem = error.code;
+      if (error.code === 'OUTPUT_MISMATCH' && error.details?.locations?.length) {
+        output.locations = error.details.locations;
+      }
       output.status = artifact.results?.some(result => result.failed) || error.code === 'CHECK_FAILED'
         ? 'check-failed' : error.code === 'OUTPUT_MISMATCH' ? 'unmatched' : 'recorded';
     }

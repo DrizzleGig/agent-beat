@@ -1,7 +1,7 @@
 // Bind one declared write group to a decision. The actual writer is external.
 import { isDeepStrictEqual } from 'node:util';
 import { fail } from './errors.js';
-import { requiresLiteralChanges, reviewEdits } from './edit-review.js';
+import { locateChanges, requiresLiteralChanges, reviewEdits } from './edit-review.js';
 import { captureEvidence, checkDescriptor, verifyEvidence } from './evidence.js';
 import { newAuditId, nowIso } from './ids.js';
 import { mutateLedger } from './ledger.js';
@@ -161,7 +161,7 @@ export async function verifyOutputs(root, d, artifact) {
     const prior = await readBlob(root, f.before);
     const current = await readBlob(root, f.after);
     await expectImage(root, f.path, f.after);
-    if (!literal || !current) continue;
+    if (!current) continue;
     remaining -= (prior?.length ?? 0) + current.length;
     if (remaining < 0) continue;
     const before = prior?.toString('utf8') ?? '';
@@ -174,14 +174,31 @@ export async function verifyOutputs(root, d, artifact) {
   const checks = artifact.results.length ? await verifyEvidence(root, { evidence: artifact.results, options: [] }) : [];
   // Also covers manually recorded and older outputs. Keep mismatched bytes
   // recoverable, but never tell a subsequent conversation they were verified.
+  const outputs = { operationId: artifact.id, files: artifact.files, checks, verified: true };
   if (literal) {
     const options = { mode: d.routing?.mode, decision: d };
-    if (edits.length !== artifact.files.length || (reviewEdits(edits, options).length &&
-        reviewEdits(edits.map(logicalLines), options).length)) {
+    if (edits.length !== artifact.files.length) {
       fail('OUTPUT_MISMATCH', '无法核对全部已选差分，请检查登记结果与原方案');
     }
+    let checked = edits;
+    if (reviewEdits(edits, options).length) {
+      checked = edits.map(logicalLines);
+      if (reviewEdits(checked, options).length) {
+        const raw = locateChanges(edits, d, false);
+        const locations = raw.length ? raw : locateChanges(checked, d, false);
+        fail('OUTPUT_MISMATCH', '无法核对全部已选差分，请检查登记结果与原方案', { locations });
+      }
+    }
+    const locations = locateChanges(checked, d, true);
+    if (locations.length) outputs.locations = locations;
+  } else if (edits.length === artifact.files.length && d.chosen?.changes?.length) {
+    // A non-literal implementation may still happen to be an exact edit.
+    // Missing positions must not change this decision's verification contract.
+    const raw = locateChanges(edits, d, true);
+    const locations = raw.length ? raw : locateChanges(edits.map(logicalLines), d, true);
+    if (locations.length) outputs.locations = locations;
   }
-  return { evidence, outputs: { operationId: artifact.id, files: artifact.files, checks, verified: true } };
+  return { evidence, outputs };
 }
 
 // Local patch tools may normalize CRLF and append one final newline.

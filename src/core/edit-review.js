@@ -1,9 +1,30 @@
 // Only local evidence can discharge an uncertain edit. Keep raw text out of
 // errors, hints and the ledger. Hosts supply ordered pairs per file.
 import { choiceSignals, presentationOnly, styleChange } from './discovery.js';
+import { choiceDeltas } from './choice-deltas.js';
 
 const unknown = { id: 'unknown', label: '无法确认这次改动是否影响结果' };
 const outside = { id: 'outside', label: '实际变化与已选方案不完全对应，请拆分或补提决策' };
+
+// Whole-file JSON only. Parsing checks syntax, but comparing parsed values
+// would erase duplicate keys, numeric precision, order and escape spelling.
+function jsonSpacingOnly(path, before, after) {
+  if (!/\.json$/i.test(path) || before.length + after.length > 128 * 1024 || !/^\s*[\[{]/.test(before)) return false;
+  try { JSON.parse(before); JSON.parse(after); }
+  catch { return false; }
+  function compact(text) {
+    let output = '', quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (!quoted && ' \n\t\r'.includes(c)) continue;
+      output += c;
+      if (c === '"') quoted = !quoted;
+      else if (quoted && c === '\\') output += text[++i];
+    }
+    return output;
+  }
+  return compact(before) === compact(after);
+}
 
 // Strip only identical leading/trailing lines. A set difference would lose
 // reordering, duplicate lines and the file to which an edit belongs.
@@ -28,9 +49,8 @@ function extraSignal(left, value, right) {
   return choiceSignals(left + value + right).some(signal => !owned.some(s => s.id === signal.id));
 }
 
-// Bind each literal to one location in the original file. Return the indexes
-// consumed by the complete edit, never partial credit for an extra replacement.
-function matchingChanges(before, after, changes, localStyle) {
+// Bind each literal to one location in the original file.
+function replacementsFor(before, changes, localStyle) {
   const replacements = [];
   for (const [index, change] of changes.entries()) {
     const from = String(change.from ?? ''), to = String(change.to ?? '');
@@ -47,13 +67,68 @@ function matchingChanges(before, after, changes, localStyle) {
          !/[:=]\s*$/.test(left) || right.trim())) continue;
     replacements.push({ index, start, end, to });
   }
+  return replacements.sort((a, b) => a.start - b.start);
+}
+
+// Only the complete edit can authorize a write. The diagnostic mapping below
+// runs after registration and cannot supply any credit to this comparison.
+function matchingChanges(before, after, changes, localStyle) {
+  const replacements = replacementsFor(before, changes, localStyle);
   let offset = 0, expected = '';
-  for (const { start, end, to } of replacements.sort((a, b) => a.start - b.start)) {
+  for (const { start, end, to } of replacements) {
     if (start < offset) return [];
     expected += before.slice(offset, start) + to;
     offset = end;
   }
   return expected + before.slice(offset) === after ? replacements.map(r => r.index) : [];
+}
+
+// One-based inclusive line ranges. A removed span has no current line.
+function lineReader(text) {
+  let cursor = 0, line = 1;
+  function advance(end) {
+    while (cursor < end) if (text.charCodeAt(cursor++) === 10) line++;
+    return line;
+  }
+  return (start, end) => start === end ? null : { startLine: advance(start), endLine: advance(end - 1) };
+}
+
+// Emit no text or guessed positions. For a failed verification we show
+// partial progress only when every byte is explained by a unique subset
+// of the selected replacements, with the other fields still unchanged.
+export function locateChanges(edits, decision, verified) {
+  const changes = decision.chosen?.changes;
+  if (!changes?.length) return [];
+  const localStyle = decision.resolvedBy === 'policy' && decision.routing?.mode === 'critical';
+  const result = new Map();
+  for (const { path, before, after, existed } of edits) {
+    if (before.includes('\0') || after.includes('\0')) return [];
+    if (verified && before === after && existed !== false) continue;
+    const replacements = replacementsFor(before, changes, localStyle);
+    if (!replacements.length && (before === after || (verified && presentationOnly(before, after, path)))) continue;
+    const originalLines = lineReader(before), currentLines = lineReader(after);
+    let oldPos = 0, newPos = 0;
+    for (const { index, start, end, to } of replacements) {
+      if (start < oldPos || result.has(index)) return [];
+      const gap = before.slice(oldPos, start);
+      if (!after.startsWith(gap, newPos)) return [];
+      newPos += gap.length;
+      const from = before.slice(start, end);
+      const applied = after.startsWith(to, newPos);
+      if (verified ? !applied : applied === after.startsWith(from, newPos)) return [];
+      const next = newPos + (applied ? to : from).length;
+      const { entity, key } = changes[index];
+      result.set(index, { entity, key, path, state: applied ? 'applied' : 'unchanged',
+        before: originalLines(start, end), after: currentLines(newPos, next) });
+      oldPos = end;
+      newPos = next;
+    }
+    if (before.slice(oldPos) !== after.slice(newPos)) return [];
+  }
+  if (result.size !== changes.length) return [];
+  const locations = changes.map((_, index) => result.get(index));
+  if (!verified && !locations.some(item => item.state === 'unchanged')) return [];
+  return locations;
 }
 
 export function requiresLiteralChanges(decision, mode = decision?.routing?.mode) {
@@ -102,10 +177,11 @@ export function reviewEdits(edits, { mode = 'auto', decision } = {}) {
       else for (const signal of choiceSignals(after, [path])) add(signal);
       continue;
     }
-    if (existed !== false && presentationOnly(before, after, path)) continue;
+    if (existed !== false && (presentationOnly(before, after, path) ||
+        (!decision && jsonSpacingOnly(path, before, after)))) continue;
     const [oldText, newText] = changeWindow(before, after);
     unexplained.add(path);
-    const found = choiceSignals(newText + '\n' + oldText, [path]);
+    const found = [...choiceSignals(newText + '\n' + oldText, [path]), ...choiceDeltas(oldText, newText, path)];
     for (const signal of found) add(signal);
     const partial = changes.some(c => c.from != null && c.from !== '' && oldText.includes(String(c.from)) &&
       (typeof c.from === 'string' || newText.includes(String(c.to))));

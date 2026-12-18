@@ -84,6 +84,72 @@ test('every blocks unplanned choices across hosts, deduplicates hints and permit
   assert.deepEqual(await readLedger(root), before);
 });
 
+test('auto pauses observable changes of outlook and audience across hosts, then honors the exact choice', async t => {
+  const { root, adapter, session, exec, claude, codex } = await create(t, 'auto');
+  const before = await readLedger(root);
+  for (const call of [exec('write', write(changed)), exec('edit', edit(original, changed)),
+    exec('apply_patch', { input: patch(original, changed) })]) {
+    assert.equal((await adapter.preExecute(call, allow)).info.code, 'DECISION_REQUIRED');
+    assert.match(adapter.guard(call), /DECISION_REQUIRED/);
+  }
+  for (const hook of [claude, codex]) assert.equal((await hook(changed)).code, 'DECISION_REQUIRED');
+  const cards = adapter.suggestions.list(session, before);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].signals.map(s => s.id), ['outlook', 'audience']);
+  assert.ok(!JSON.stringify(cards).includes('投资者'));
+  assert.deepEqual(await readLedger(root), before);
+
+  await authorizeAuto(root, { kind: 'content', paths: [path], entity: 'report', key: 'scenario' }, async () => true);
+  const data = proposal();
+  Object.assign(data.options[0].changes[0], { from: original, to: changed });
+  const { decision, automation } = await planDecision(root, data);
+  assert.equal(automation.applied, true);
+  assert.equal(decision.resolvedBy, 'policy');
+  const call = exec('write', write(changed));
+  assert.equal((await adapter.preExecute(call, allow)).kind, 'allow');
+  assert.equal(adapter.guard(call), undefined);
+  await writeFile(join(root, path), changed);
+  await adapter.postExecute(call, { isError: false }, allow);
+  assert.equal((await verifyDecision(root, decision.id)).outputs.verified, true);
+  assert.deepEqual((await decisionTree(root)).nodes.map(n => n.id), [decision.id]);
+});
+
+test('auto compares paired values in the same file, ignoring unchanged markers and routine reformatting', () => {
+  const ids = (path, before, after) => reviewEdits([{ path, before, after }]).map(s => s.id);
+  assert.deepEqual(ids('config.yaml', 'allow_guests: false', 'allow_guests: true'), ['access']);
+  assert.deepEqual(ids('settings.json', '{"timeoutMs":500}', '{"timeoutMs": 750}'), ['limit']);
+  assert.deepEqual(ids('src/index.ts', 'export const maxRetries = 1', 'export const maxRetries = 3'), ['limit']);
+  assert.deepEqual(ids('orders.sql', 'select count(id) where units >= 3', 'select max(id) where units > 3'),
+    ['aggregation', 'filter']);
+  assert.deepEqual(ids('orders.sql', 'select count(id) where units >= 3', 'SELECT COUNT( id ) WHERE units>=3'), []);
+  assert.deepEqual(ids('clean.py', 's.dropna()', 's.interpolate()'), ['missing-data']);
+  assert.deepEqual(ids('memo.txt', 'We expect growth.', 'We expect decline.'), ['outlook']);
+  assert.deepEqual(ids('memo.md', '审阅前，预测为乐观。', '复核前，预测为乐观。'), []);
+  assert.deepEqual(ids('settings.json', '{"visibility":"private"}', '{ "visibility": "private" }'), []);
+  assert.deepEqual(ids('settings.json', '{"first":true}', '{"first":false}'), []);
+  assert.deepEqual(ids('notes.md', '示例 avg(x)', '示例 sum(x)'), []);
+  assert.deepEqual(reviewEdits([{ path, before: '乐观', after: '新标题' },
+    { path: 'other.md', before: '旧标题', after: '悲观' }]), []);
+});
+
+test('only complete JSON files with exactly the same tokens may bypass a formatting pause', () => {
+  for (const mode of ['critical', 'every']) {
+    const review = (before, after, path = 'settings.json', decision) =>
+      reviewEdits([{ path, before, after, existed: true }], { mode, decision });
+    const before = '{"name":"one \\"two\\"","id":1}';
+    const after = '{\n  "name": "one \\"two\\"", "id": 1\n}\n';
+    assert.deepEqual(review(before, after), []);
+    assert.ok(review(before, after.replace('one ', 'one')).length);
+    assert.ok(review(before, after, 'settings.js').length);
+    assert.ok(review(before, after, 'settings.json', { chosen: { changes: [{ from: 1, to: 2 }] } }).length);
+    assert.ok(review('{"x":1,"x":2}', '{"x":2,"x":2}').length);
+    assert.ok(review('{"x":1.0}', '{"x":1}').length);
+    assert.ok(review('{"x":"a"}', '{"x":"\\u0061"}').length);
+    assert.ok(review('{"x": 1,}', '{"x":1,}').length);
+    assert.ok(review('{"x":1,"y":2}', '{"y":2,"x":1}').length);
+  }
+});
+
 test('every blocks uncovered shell and write-shaped tools, leaving reads and proposals available', async t => {
   const { root, adapter, exec } = await create(t);
   for (const name of ['pwsh', 'bash', 'run_code', 'terminal_send', 'thirdparty_save']) {

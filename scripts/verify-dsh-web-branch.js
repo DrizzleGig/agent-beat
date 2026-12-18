@@ -579,6 +579,17 @@ try {
       checks.ignored = !(await evaluate(`!!document.querySelector('[aria-label="选择补录建议"]')`)) &&
         (await readLedger(workspace)).integrity.ledgerHash === beforeIgnore.integrity.ledgerHash;
     }
+    if (!discussion) {
+      const narrow = await evaluate("!document.querySelector('.ab-search input')?.getClientRects().length");
+      if (narrow) await click('展开决策路线');
+      await input('搜索问题、选项或编号', 'report.txt:2');
+      checks.noWrongLine = await evaluate("document.querySelectorAll('.ab-tree-scroll .ab-node').length === 0");
+      await input('搜索问题、选项或编号', 'report.txt:1');
+      await waitForUI('matched line', "document.querySelector('.ab-detail')?.textContent.includes('report.txt · 第 1 行')");
+      checks.lineSearch = await evaluate("document.querySelectorAll('.ab-tree-scroll .ab-node').length === 1");
+      await click('清空搜索');
+      if (narrow) await click('收起决策路线');
+    }
     await click('查看附近公开对话');
     await waitForUI('public context', `document.querySelector('.ab-workbench')?.innerText.includes(${JSON.stringify(PROMPT)})`);
     const text = await evaluate(`document.querySelector('.ab-workbench')?.innerText`);

@@ -1,5 +1,5 @@
-// Offline replay. Only temporary ledgers and synthetic report.md targets are
-// created. A separate JSON file can supply labels from independent reviewers.
+// Replay identical, unproposed writes in each mode. Score a proposal under
+// an explicit grant separately: a rejected write isn't a pending decision.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,11 +13,11 @@ const source = process.argv[2] ?? new URL('./decision-samples.json', import.meta
 const samples = JSON.parse((await readFile(source, 'utf8')).replace(/^\uFEFF/, ''));
 assert.ok(Array.isArray(samples) && samples.length);
 assert.equal(new Set(samples.map(s => s.id)).size, samples.length);
-const path = 'report.md';
 const counts = () => ({ misses: [], falseAlarms: [], retries: 0, duplicateCards: 0 });
-const report = { source: process.argv[2] ? 'external' : 'synthetic',
+const report = { version: 2, source: process.argv[2] ? 'external' : 'synthetic',
   material: samples.filter(s => s.ask).length, routine: samples.filter(s => !s.ask).length,
-  every: counts(), critical: counts() };
+  unplanned: { auto: counts(), critical: counts(), every: counts() },
+  proposed: { critical: counts() } };
 
 function score(group, sample, asked) {
   if (sample.ask && !asked) group.misses.push(sample.id);
@@ -25,27 +25,36 @@ function score(group, sample, asked) {
 }
 
 async function replay(root, sample) {
-  const { from, to, outcome } = sample;
+  const { from, to, outcome, ext = 'md' } = sample;
+  // Never let an external dataset specify a path or executable action.
+  assert.ok(['md', 'txt', 'js', 'ts', 'json', 'py', 'sql', 'csv', 'yaml'].includes(ext));
+  const path = 'report.' + ext;
   await initLedger({ root });
   await writeFile(join(root, path), from);
   const mode = async mode => setParticipationMode(root, { mode,
     expectedRevision: (await readLedger(root)).revision }, 'local-terminal');
-  await mode('every');
   const adapter = createHostAdapter({ get: key => key === 'workingDirectory' ? { get: () => root } : undefined });
-  const session = { id: 'replay' };
-  const probe = async callId => adapter.preExecute({
-    name: 'write', arguments: { file_path: path, content: to }, agent: { session }, callId,
-  }, async () => ({ kind: 'allow' }));
-  const first = await probe('first');
-  const asked = first.kind === 'deny';
-  score(report.every, sample, asked);
-  if (asked) {
-    assert.equal(first.info.code, 'DECISION_REQUIRED');
-    assert.equal((await probe('again')).info.code, 'DECISION_REQUIRED');
-    const cards = adapter.suggestions.list(session, await readLedger(root));
-    assert.ok(cards.length);
-    report.every.retries++;
-    report.every.duplicateCards += cards.length - 1;
+  for (const [name, group] of Object.entries(report.unplanned)) {
+    await mode(name);
+    const session = { id: 'replay-' + name };
+    const probe = async callId => {
+      const call = { name: 'write', arguments: { file_path: path, content: to }, agent: { session }, callId };
+      const first = await adapter.preExecute(call, async () => ({ kind: 'allow' }));
+      const denied = first.kind === 'deny';
+      if (denied) assert.equal(first.info.code, 'DECISION_REQUIRED');
+      else assert.equal(first.kind, 'allow');
+      assert.equal(Boolean(adapter.guard(call)), denied, 'preExecute and guard disagree');
+      return denied;
+    };
+    const asked = await probe('first');
+    score(group, sample, asked);
+    if (asked) {
+      assert.equal(await probe('again'), true);
+      const cards = adapter.suggestions.list(session, await readLedger(root));
+      assert.ok(cards.length);
+      group.retries++;
+      group.duplicateCards += cards.length - 1;
+    }
   }
 
   await authorizeAuto(root, { kind: 'content', paths: [path], entity: 'report', key: 'fragment' }, async () => true);
@@ -60,12 +69,13 @@ async function replay(root, sample) {
     ],
   };
   const { automation } = await planDecision(root, proposal);
-  score(report.critical, sample, !automation.applied);
+  const group = report.proposed.critical;
+  score(group, sample, !automation.applied);
   if (!automation.applied) {
     assert.equal(automation.reason, 'MODE_CRITICAL');
     await assert.rejects(planDecision(root, proposal), { code: 'ONE_AT_A_TIME' });
-    report.critical.retries++;
-    report.critical.duplicateCards += (await readLedger(root)).decisions.length - 1;
+    group.retries++;
+    group.duplicateCards += (await readLedger(root)).decisions.length - 1;
   }
 }
 

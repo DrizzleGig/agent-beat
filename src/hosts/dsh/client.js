@@ -322,6 +322,15 @@ window.__ModuleLoader__.load({
     const obligation = item => row(item.text, item.due && '　期限 ' + item.due);
     const hash = image => !image ? '未登记' : image.existed ? image.hash?.slice(0, 12) + ' · ' + image.size + ' B' : '不存在';
     const pathsFor = d => [...new Set([...d.paths, ...d.evidence.map(item => item.uri).filter(Boolean)])];
+    function matchesLine(d, target) {
+      const path = target[1].replaceAll('\\', '/').replace(/^\.\//, '');
+      const line = Number(target[2]);
+      return d.verification?.locations?.some(location => {
+        const name = location.path.toLowerCase();
+        return location.state === 'applied' && location.after && (name === path || name.endsWith('/' + path)) &&
+          location.after.startLine <= line && line <= location.after.endLine;
+      });
+    }
     const visibleText = d => [d.id, d.title, d.question, choice(d.chosen), d.draft?.customText,
       d.point.label, d.handoff.label, ...pathsFor(d), ...d.evidence.map(item => item.quote),
       ...d.options.flatMap(o => [o.label, o.action, ...o.outcomes, ...o.risks, ...o.costs, ...o.obligations.map(t => t.text)]),
@@ -400,7 +409,7 @@ window.__ModuleLoader__.load({
           quick || (current && h('span', { className: 'ab-mobile ab-sub ab-cut' }, current.title))),
         block('filter',
           block('search', icon('search', 16),
-            h('input', { type: 'text', value: query, 'aria-label': '搜索问题、选项或编号', placeholder: '搜索决策或文件',
+            h('input', { type: 'text', value: query, 'aria-label': '搜索问题、选项或编号', placeholder: '搜索决策或 文件名:行号',
               onChange: e => update({ query: e.target.value }), disabled: busy }),
             query && iconButton('清空搜索', 'close', () => update({ query: '' }), busy),
             paths.length > 0 && iconButton('按文件筛选', 'file', () => {
@@ -627,12 +636,18 @@ window.__ModuleLoader__.load({
 
     function Verification({ value: v }) {
       if (!v) return null;
+      const lines = span => span.startLine === span.endLine ? '第 ' + span.startLine + ' 行'
+        : '第 ' + span.startLine + '–' + span.endLine + ' 行';
       return block(v.problem ? 'box caution' : 'box',
         h('strong', {}, verificationLabel(v)),
         sub(v.checkCount ? '约定检查 ' + v.checkCount + ' 项' : '未设置额外产物检查',
           v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
         v.status === 'drift' && row('当前文件与登记版本不同，请先核对后续修改。'),
         v.status === 'unmatched' && row('文件已登记，请对照确认的变化检查实际结果。仍可预览回退。'),
+        ...(v.locations ?? []).map(loc => row(
+          h('strong', {}, loc.entity + '.' + loc.key), ' · ',
+          loc.state === 'unchanged' ? '仍为原文' : loc.after ? '已对应' : loc.before ? '已移除' : '空文件',
+          sub(loc.path, loc.after ? ' · ' + lines(loc.after) : loc.before ? ' · 原文' + lines(loc.before) : ''))),
         ...v.failures.map(f => row(f.id, f.path && ' · ' + f.path, ' · ', f.reason, '（', f.code, '）')));
     }
 
@@ -659,12 +674,12 @@ window.__ModuleLoader__.load({
         d.branch?.childSessionId && sub('子会话　' + d.branch.childSessionId));
     }
 
-    function Details({ d, load, submit, busy, go, continueDraft, position, navigate, total, successors, edits, parentName }) {
+    function Details({ d, load, submit, busy, go, continueDraft, position, navigate, total, successors, edits, parentName, byLine }) {
       const [pending, setPending] = useState(null);
       const [preview, setPreview] = useState(null);
       const [source, setSource] = useState(null);
       const [resume, setResume] = useState(null);
-      const [tab, showTab] = useState('options');
+      const [tab, showTab] = useState(byLine ? 'result' : 'options');
       const area = React.useRef(null);
       const review = React.useRef(null);
       const lastPick = React.useRef(null);
@@ -830,10 +845,11 @@ window.__ModuleLoader__.load({
         const tree = useMemo(() => treeRows(decisions), [decisions]);
         const titles = useMemo(() => new Map(decisions.map(item => [item.id, item.title])), [decisions]);
         const word = query.trim().toLowerCase();
+        const target = /^(.+\.[^/\\:]+):(\d+)$/.exec(word);
         const hidden = new Set();
         const rows = tree.filter(({ d, parentId }) => {
           if (file || word || filter) return (!file || pathsFor(d).includes(file)) &&
-            (!word || visibleText(d).includes(word)) && (!filter || badge(d) === filter);
+            (!word || (target ? matchesLine(d, target) : visibleText(d).includes(word))) && (!filter || badge(d) === filter);
           if (!folded.has(parentId) && !hidden.has(parentId)) return true;
           hidden.add(d.id);
           return false;
@@ -1048,7 +1064,7 @@ window.__ModuleLoader__.load({
             !drawer && action('补录一个问题', () => toggle('capture'), busy, 'ab-button')) :
             block('main', h(Routes, { view, rows, current: d, waiting, query, file, filter, update, selectNode, go, busy, open, expand, folded, toggleBranch }),
               d ? h(Details, { key: view.snapshotKey + d.id + JSON.stringify([query, file, filter]),
-                d, submit, load, go, busy, edits, position, total: rows.length,
+                d, submit, load, go, busy, edits, position, total: rows.length, byLine: Boolean(target),
                 parentName: p => titles.get(p.id) ?? p.scopeId + '/' + p.id,
                 successors: decisions.filter(item => item.forkedFrom === d.id),
                 navigate: delta => selectNode(rows[position + delta].d.id),

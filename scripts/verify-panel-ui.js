@@ -199,6 +199,7 @@ try {
         committed.detail?.includes('预览回退') && committed.detail.includes('src.txt')) break;
     await delay(150);
   }
+  checks.fieldLocation = Boolean(committed?.detail?.includes('repo.api.version · 已对应 · 第 1 行'));
   const clickedPreview = await evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent === '预览回退');
     if (!button) return false;

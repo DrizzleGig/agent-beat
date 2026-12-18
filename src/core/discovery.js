@@ -1,5 +1,7 @@
 // Inspect observable choices. This module never queries a model or stores a transcript.
 // Signals suggest a question. Only a validated proposal can create facts.
+import { choiceDeltas } from './choice-deltas.js';
+
 const RULES = [
   ['privacy', '数据去向或可见范围', /(?:公开(?:访问|发布)|共享用户|外发|上传至|隐私|个人信息|public[_ -]?access|telemetry|share user data)/i],
   ['scope', '交付范围或兼容性', /(?:取消支持|不再支持|删去|删除章节|缩减范围|放弃兼容|排除(?:部分|所有)|drop support|breaking change|out of scope)/i],
@@ -71,6 +73,11 @@ export function assessProposal(d) {
     ...fields, ...uncertain.flatMap(c => [String(c.from), String(c.to)])];
   const text = descriptions.filter(Boolean).join('\n');
   const reasons = choiceSignals(text, d.paths).map(s => '涉及' + s.label);
+  if (d.paths?.length === 1) {
+    for (const { from, to } of uncertain) {
+      for (const signal of choiceDeltas(from, to, d.paths[0])) reasons.push(signal.label);
+    }
+  }
   if (fields.length > 1) reasons.push('同时影响 ' + fields.slice(0, 4).join('、'));
   if ((d.paths?.length ?? 0) > 1) reasons.push('关联 ' + d.paths.length + ' 个目标文件');
   if (/(?:全文|全部记录|全局|结论|展望|情景|scenario|conclusion|project.wide|all records)/i.test(text)) {

@@ -1007,6 +1007,14 @@ function renderDetail() {
       if (output) add(line, 'span', outputClass(output.status), OUTPUT[output.status] || output.status);
       else add(line, 'span', 'badge', ARTIFACT[node.artifactStatus] || '声明目标');
       if (output?.problem) add(row, 'div', 'small muted', '当前问题 · ' + output.problem);
+      for (const loc of output?.locations ?? []) {
+        if (loc.path !== path) continue;
+        const span = loc.after ?? loc.before;
+        const range = !span ? '' : span.startLine === span.endLine ? span.startLine : span.startLine + '–' + span.endLine;
+        const state = loc.state === 'unchanged' ? '仍为原文' : loc.after ? '已对应' : loc.before ? '已移除' : '空文件';
+        add(row, 'div', 'small', loc.entity + '.' + loc.key + ' · ' + state +
+          (range ? ' · ' + (loc.after ? '' : '原文') + '第 ' + range + ' 行' : ''));
+      }
       if (output?.operationId) add(row, 'div', 'small muted', '操作编号 · ' + output.operationId);
     }
   } else {

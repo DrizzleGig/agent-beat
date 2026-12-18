@@ -16,6 +16,7 @@ The [Phase 10 guide](phase-10-decision-review.md) describes the UI and host stat
 |---|---|---|
 | `src/core/schema.js`, `timeline.js` | Ledger v4, read compatibility for v1 through v3, stable hash, role-specific confirmation and lineage checks | 10 |
 | `src/core/discovery.js`, `decision-points.js` | Evaluate visible trade-offs, classify proposals and explain the handoff | 10 |
+| `src/core/choice-deltas.js` | Compare paired, file-specific signals in visible changes. Return fixed reasons without retaining text | 11A |
 | `src/core/ledger.js` | Read/write, atomic write, backup, revision, single mutation boundary | 0 |
 | `src/core/lock.js` | Cross-process single-writer lock with heartbeat | 0 |
 | `src/core/policy.js` | Risk classification + auto/log/ask/gate + gate evaluation | 0 |
@@ -34,6 +35,7 @@ The [Phase 10 guide](phase-10-decision-review.md) describes the UI and host stat
 | `src/panel/` | Authenticated loopback panel with typed review, participation, grant and revert commands | 10 |
 | `src/hosts/apply-patch.js`, `src/hosts/write-observation.js` | Parse ordered patch targets and hunks, resolve exact edits against the current file, and check file baselines | 3A |
 | `src/core/edit-review.js`, `src/core/discovery.js` | Compare approved changes to observed file contents, check numeric boundaries and count replacements across the operation | 10D |
+| `src/core/edit-review.js`, `artifacts.js`, `compile.js` | Derive field locations from checked snapshots. Partial matches only explain an output mismatch and never authorize a write | 11B |
 | `src/hosts/uncovered.js` | Classify forwarded shell, desktop, notebook and alternate editor calls by name and argument shape | 10D |
 | `src/hosts/dsh/` | Local tool hooks, choice suggestions, native tools, workbench RPC, child-session verification and fork recovery journal | 10 |
 | `src/hosts/claude.js`, `bin/agent-beat-claude-hook.js` | Write/Edit Pre/Post hooks with optional single-target prepare and record. Forwarded NotebookEdit and Bash calls can be refused in every mode | 2+ |
