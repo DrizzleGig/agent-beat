@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { reviewDecision } from '../src/core/requests.js';
+import { setParticipationMode } from '../src/core/decision-points.js';
 import { dshAnchorPath, readDshAnchors } from '../src/hosts/dsh/anchors.js';
 import { assertIsolatedTestHome } from './dsh-test-home.js';
 
@@ -83,6 +84,7 @@ try {
   await writeFile(join(root, 'contract.md'), '客户端需要 v2');
   await writeFile(join(root, 'target.txt'), 'v1\n');
   await writeFile(join(root, 'gone.txt'), 'gone\n');
+  await writeFile(join(root, 'keep.txt'), 'keep\n');
   await writeFile(join(root, 'move-from.txt'), 'move me\n');
   const { decision: first } = await planDecision(root, proposal(['target.txt'], '单目标改选', 'patch.target'));
   if (first.id !== 'd-0001') throw new Error(`unexpected first decision id ${first.id}`);
@@ -201,6 +203,15 @@ try {
         }));
         return;
       }
+      if (agentRequests === 7) {
+        await setParticipationMode(root, { mode: 'every', expectedRevision: (await readLedger(root)).revision }, 'local-terminal');
+        sse(res, toolEvents('msg_patch_7', 'toolu_patch_7', { input: patch('*** Add File: keep.txt', '+') }));
+        return;
+      }
+      if (agentRequests === 8) {
+        sse(res, toolEvents('msg_patch_8', 'toolu_patch_8', { input: patch('*** Add File: blank.txt', '+') }));
+        return;
+      }
       sse(res, textEvents(`msg_patch_${agentRequests}`, 'DONE'));
     } catch (error) {
       handlerError = error;
@@ -276,6 +287,10 @@ try {
       goneText === 'gone\n',
     allowedAddSucceeded: allowedText?.replace(/\r?\n$/, '') === 'allowed' &&
       stepResults[7]?.startsWith('Error:') !== true,
+    existingTargetPreserved: stepResults[8]?.includes('CREATE_CONFLICT') === true &&
+      await readFile(join(root, 'keep.txt'), 'utf8') === 'keep\n',
+    blankCreationDenied: stepResults[9]?.includes('DECISION_REQUIRED') === true &&
+      !existsSync(join(root, 'blank.txt')),
     handlerCompleted: handlerError === null,
   };
   const ok = Object.values(checks).every(Boolean) && status === 0;

@@ -18,13 +18,14 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { reviewDecision } from '../src/core/requests.js';
+import { setParticipationMode } from '../src/core/decision-points.js';
 
 const CLAUDE_BIN = process.env.CLAUDE_BIN;
 const MODEL = process.env.CLAUDE_TEST_MODEL ?? 'claude-sonnet-4-5';
 const SKILL_SOURCE = fileURLToPath(new URL('../skills/agent-beat/SKILL.md', import.meta.url));
 const MCP_BIN = fileURLToPath(new URL('../bin/agent-beat-mcp.js', import.meta.url));
 const HOOK_BIN = fileURLToPath(new URL('../bin/agent-beat-claude-hook.js', import.meta.url));
-const SKILL_MARKER = 'keeps the important choices behind an AI-assisted task';
+const SKILL_MARKER = 'Record choices that could change the result. Leave execution steps to the agent.';
 const EXPECTED_MCP_TOOLS = [
   'beat_artifact', 'beat_compile', 'beat_decide', 'beat_gate', 'beat_list',
   'beat_next', 'beat_plan', 'beat_revert', 'beat_status', 'beat_verify',
@@ -92,6 +93,7 @@ let mcpToolResults = [];
 let skillToolResults = [];
 let hookToolResults = [];
 let autoToolResults = [];
+let notebookResult;
 let mockError = null;
 const checks = {
   claudeBinAvailable: false,
@@ -271,6 +273,19 @@ try {
           }
           return;
         }
+        if (mode === 'notebook') {
+          const results = extractToolResults(body?.messages);
+          notebookResult = results.find(item => item.tool_use_id === 'toolu_cell');
+          const file = join(project, 'fixture.ipynb');
+          if (notebookResult || results.some(item => item.is_error)) {
+            sse(res, finalEvents('CLAUDE_NOTEBOOK_DONE'));
+          } else if (hasToolResult) {
+            sse(res, toolEvents('toolu_cell', 'NotebookEdit', {
+              notebook_path: file, new_source: 'print(42)', cell_type: 'code', edit_mode: 'insert',
+            }));
+          } else sse(res, toolEvents('toolu_notebook_read', 'Read', { file_path: file }));
+          return;
+        }
         if (mode === 'autoRecord') {
           if (hasToolResult) {
             autoToolResults = extractToolResults(body?.messages);
@@ -417,7 +432,7 @@ try {
   const postCommand = `"${toSlash(process.execPath)}" "${toSlash(HOOK_BIN)}" --root "${toSlash(project)}" --phase post`;
   await writeFile(autoHookSettingsPath, JSON.stringify({
     hooks: {
-      PreToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command: preCommand }] }],
+      PreToolUse: [{ matcher: 'Write|Edit|NotebookEdit', hooks: [{ type: 'command', command: preCommand }] }],
       PostToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command: postCommand }] }],
     },
   }, null, 2) + '\n');
@@ -440,6 +455,24 @@ try {
   checks.autoRecordArtifactRecorded = autoArtifact?.status === 'recorded' &&
     /^claude-[0-9a-f]{20}$/.test(autoArtifact.id ?? '');
   checks.autoRecordFinalText = autoStdout.includes('CLAUDE_AUTO_RECORD_DONE');
+  const autoRequests = requests;
+  mode = 'notebook';
+  requests = [];
+  childEnv.ENABLE_TOOL_SEARCH = 'false';
+  await setParticipationMode(project, { mode: 'every', expectedRevision: autoLedger.revision }, 'local-terminal');
+  const notebook = JSON.stringify({
+    cells: [{ id: 'seed', cell_type: 'markdown', source: ['seed'], metadata: {} }],
+    metadata: { kernelspec: { name: 'python3', display_name: 'Python 3', language: 'python' } },
+    nbformat: 4, nbformat_minor: 5,
+  });
+  await writeFile(join(project, 'fixture.ipynb'), notebook);
+  const notebookRun = await runClaude([
+    '--model', MODEL, '--settings', autoHookSettingsPath, '--allowedTools', 'Read', 'NotebookEdit',
+    '-p', 'Read fixture.ipynb then insert one cell with NotebookEdit.',
+  ]);
+  checks.notebookForwardedAndDenied = notebookRun.status === 0 && notebookResult?.is_error === true &&
+    toolResultText(notebookResult).includes('agent-beat UNSUPPORTED_TOOL');
+  checks.notebookPreserved = await readFile(join(project, 'fixture.ipynb'), 'utf8') === notebook;
   checks.handlerCompleted = mockError === null;
   const ok = Object.values(checks).every(Boolean);
   process.stdout.write(`${JSON.stringify({
@@ -475,7 +508,7 @@ try {
       stderr: hookStderr.trim().slice(-200),
     },
     autoRecord: {
-      requests: requests.map(({ toolNames, hasToolResult }) => ({
+      requests: autoRequests.map(({ toolNames, hasToolResult }) => ({
         toolCount: toolNames.length, hasWriteTool: toolNames.includes('Write'), hasToolResult,
       })),
       toolResult: autoToolResults.map(block => ({

@@ -1,8 +1,8 @@
 // Shared parser for the Codex-style apply_patch text used by host adapters.
 // It follows DSH 0.3's grammar for the parts that determine targets: optional
 // literal heredoc wrapper, Begin/End markers, ordered operations, header
-// placement and the Move-to line, hunk-state constraints. It only extracts
-// declared targets/actions; it never touches the filesystem or applies hunks.
+// placement and the Move-to line, hunk-state constraints. Keep the matching
+// hunk bodies with these headers so observation cannot parse a different path.
 const BEGIN = '*** Begin Patch';
 const END = '*** End Patch';
 const EOF_MARK = '*** End of File';
@@ -23,7 +23,7 @@ function trimEnd(value) {
  * Parse a patch into unique paths and structured gate operations.
  * Operations use the gate's action vocabulary: create/write/delete/move.
  * @param {unknown} patch
- * @returns {{ok:boolean,code:string|null,paths:string[],operations:object[]}}
+ * @returns {{ok:boolean,code:string|null,paths:string[],operations:object[],bodies?:object[]}}
  */
 export function parseApplyPatch(patch) {
   if (typeof patch !== 'string') return invalid();
@@ -65,7 +65,7 @@ export function parseApplyPatch(patch) {
       if (!ensureUpdate()) return invalid();
       const path = header.slice(ADD_FILE.length);
       if (!path.trim() || path.includes('\0')) return invalid();
-      operations.push({ kind: 'add', path });
+      operations.push({ kind: 'add', path, added: [] });
       continue;
     }
     if (header.startsWith(UPDATE_FILE)) {
@@ -84,7 +84,10 @@ export function parseApplyPatch(patch) {
     }
 
     if (operation?.kind === 'add') {
-      if (line.startsWith('+')) continue;
+      if (line.startsWith('+')) {
+        operation.added.push(line.slice(1));
+        continue;
+      }
       return invalid();
     }
     if (operation?.kind === 'update') {
@@ -98,19 +101,22 @@ export function parseApplyPatch(patch) {
       if (updateText === '@@' || updateText.startsWith('@@ ')) {
         const previous = operation.hunks.at(-1);
         if (previous && !previous.hasContent) return invalid();
-        operation.hunks.push({ hasContent: false });
+        operation.hunks.push({ hasContent: false, anchor: updateText.slice(3), before: [], after: [] });
         continue;
       }
       if (updateText === EOF_MARK) {
         const previous = operation.hunks.at(-1);
         if (previous && !previous.hasContent) return invalid();
+        if (previous) previous.eof = true;
         continue;
       }
       const prefix = line[0];
       if (line !== '' && prefix !== ' ' && prefix !== '+' && prefix !== '-') return invalid();
       const previous = operation.hunks.at(-1);
-      const hunk = previous ?? { hasContent: false };
+      const hunk = previous ?? { hasContent: false, before: [], after: [] };
       if (!previous) operation.hunks.push(hunk);
+      if (prefix !== '+') hunk.before.push(line.slice(1));
+      if (prefix !== '-') hunk.after.push(line.slice(1));
       hunk.hasContent = true;
       continue;
     }
@@ -148,7 +154,7 @@ export function parseApplyPatch(patch) {
     }
   }
   if (!paths.length) return invalid();
-  return { ok: true, code: null, paths, operations: structured };
+  return { ok: true, code: null, paths, operations: structured, bodies: operations };
 }
 
 /**

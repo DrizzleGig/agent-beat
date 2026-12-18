@@ -619,6 +619,7 @@ window.__ModuleLoader__.load({
       if (!v) return '';
       if (v.status === 'verified') return v.checkCount ? '核验通过' : '文件与依据已核对';
       if (v.status === 'check-failed') return '产物检查失败';
+      if (v.status === 'unmatched') return '未能核对全部已选变化';
       if (v.status === 'drift') return '文件已变化';
       if (v.status === 'unverified') return v.problem === 'EVIDENCE_STALE' ? '依据已变化' : '无法完成核验';
       return '尚未复核';
@@ -631,6 +632,7 @@ window.__ModuleLoader__.load({
         sub(v.checkCount ? '约定检查 ' + v.checkCount + ' 项' : '未设置额外产物检查',
           v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
         v.status === 'drift' && row('当前文件与登记版本不同，请先核对后续修改。'),
+        v.status === 'unmatched' && row('文件已登记，请对照确认的变化检查实际结果。仍可预览回退。'),
         ...v.failures.map(f => row(f.id, f.path && ' · ' + f.path, ' · ', f.reason, '（', f.code, '）')));
     }
 

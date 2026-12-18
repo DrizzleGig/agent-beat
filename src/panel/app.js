@@ -22,7 +22,7 @@ const HEALTH = {
 const ARTIFACT = { prepared: '写前快照', recorded: '已登记', reverted: '已回退' };
 const OUTPUT = {
   missing: '缺失产物', prepared: '写前快照', recorded: '已登记未核验',
-  verified: '当前核验通过', 'check-failed': '检查失败', legacy: '历史记录',
+  verified: '当前核验通过', 'check-failed': '检查失败', unmatched: '未能核对全部已选变化', legacy: '历史记录',
 };
 const OPEN = new Set(['proposed', 'asked', 'answered']);
 const POLL_MS = 2500;
@@ -67,7 +67,7 @@ function statusClass(status) {
 
 function outputClass(status) {
   if (status === 'verified') return 'badge green';
-  if (status === 'check-failed') return 'badge red';
+  if (status === 'check-failed' || status === 'unmatched') return 'badge red';
   if (status === 'recorded') return 'badge amber';
   if (status === 'missing') return 'badge red';
   return 'badge';

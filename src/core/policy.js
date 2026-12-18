@@ -192,6 +192,7 @@ function evaluatePaths({ ledger, scopeId = 'default', tool = null, path = null, 
       blocking.reduce((level, d) => maxRisk(level, d.risk ?? 'high'), risk), blocking.map(d => d.id));
   }
   if (op.destructive || risk === 'critical') return result('DECISION_REQUIRED', '破坏性或敏感目标缺少单独授权', 'critical');
+  if (op.createConflict) return result('CREATE_CONFLICT', '目标已存在，请先读取原文件并提交更新差分', 'critical');
   const staged = ledger.artifacts?.filter(a => a.status === 'prepared' && a.files.some(f => touched.has(pathKey(f.path))));
   if (staged?.length) {
     return result('ARTIFACT_REQUIRED', '目标已有写前登记，请核对操作编号', 'high', staged.map(a => a.decisionId));

@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { initLedger, planDecision, readLedger } from '../src/core/index.js';
+import { setParticipationMode } from '../src/core/decision-points.js';
 import { reviewDecision } from '../src/core/requests.js';
 import { previewDshBranch, readDshAnchors } from '../src/hosts/dsh/anchors.js';
 import { readDshBranches } from '../src/hosts/dsh/branches.js';
@@ -161,6 +162,12 @@ try {
   await mkdir(workspace, { recursive: true });
 
   await initLedger({ root: workspace });
+  if (workbench && !discussion) {
+    await setParticipationMode(workspace, {
+      mode: 'every', expectedRevision: (await readLedger(workspace)).revision,
+    }, 'local-terminal');
+    checks.everyMode = (await readLedger(workspace)).participation.modeByScope.default === 'every';
+  }
   if (!discussion) {
     await writeFile(join(workspace, 'contract.md'), '客户端需要 v2');
     await writeFile(join(workspace, 'report.txt'), 'v1\n');
@@ -480,7 +487,11 @@ try {
       anchor.tool === 'write' && anchor.eventType === 'tool/call';
     if (!checks.sessionAnchorRecorded) {
       pageDebug = { text: await readText().catch(() => ''), requests: messageRequests };
-      throw new Error('DSH web UI write did not produce a session anchor');
+      const state = await readLedger(workspace);
+      throw new Error('DSH web UI write did not produce a session anchor ' + JSON.stringify({
+        requests: messageRequests, fileWritten: checks.fileWritten,
+        artifacts: state.artifacts.map(a => a.status), revision: state.revision,
+      }));
     }
   }
   checks.writeToolExposed = messageRequests[0]?.hasWriteTool === true;

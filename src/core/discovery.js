@@ -38,14 +38,26 @@ export function presentationOnly(before, after, path) {
   return left !== null && left === normalize(after);
 }
 
-const styleKey = /^(?:tone|font|fontSize|typography|emphasis|alignment|indentation|spacing|typestyle|字号|字体|缩进|语气)$/i;
-const styleValue = /^(?:plain|clear|casual|formal|neutral|bold|normal|italic|left|center|right|regular|serif|sans-serif|清晰|平实|正式|居中|左对齐|右对齐)$/i;
+// A value is routine only for the field it describes. Bare directions can
+// change a position in prose even under a grant named "alignment".
+const styles = [
+  [/^(?:tone|语气)$/i, /^(?:plain|clear|casual|formal|neutral|清晰|平实|正式)$/i],
+  [/^(?:font|字体)$/i, /^(?:serif|sans-serif)$/i],
+  [/^(?:emphasis|typestyle)$/i, /^(?:bold|normal|italic|regular)$/i],
+  [/^(?:alignment|对齐)$/i, /^(?:居中|左对齐|右对齐)$/],
+];
+
+export function styleChange(change) {
+  return styles.some(([key, values]) => key.test(change.key) &&
+    [change.from, change.to].every(value => typeof value === 'string' && values.test(value)));
+}
+
 const localOutcome = /^(?:只|仅)?(?:调整|统一|补齐|补|修改|给|移除|增加)?(?:正文|文末|段落|标题|行首|行末)?(?:的)?(?:排版|字号|字体|缩进|行距|标点|句号|换行|加粗|对齐)(?:统一|调整|不变)?[。.]?$|^formatting only[.]?$/i;
 
 function localChange(c, paths) {
   if (paths?.length !== 1 || !/\.(?:md|txt)$/i.test(paths[0])) return false;
   if (presentationOnly(c.from, c.to, paths[0])) return true;
-  return styleKey.test(c.key) && [c.from, c.to].every(value => typeof value === 'string' && styleValue.test(value));
+  return styleChange(c);
 }
 
 export function assessProposal(d) {

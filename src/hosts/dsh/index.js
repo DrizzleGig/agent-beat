@@ -310,7 +310,7 @@ export function createHostAdapter(ctx, config = {}) {
     const project = projectFor(exec);
     if (!project) return false;
     try {
-      return denyUncovered(project.root, options.scopeId, exec.name, options.blockUncoveredWrites);
+      return denyUncovered(project.root, options.scopeId, options.blockUncoveredWrites);
     } catch {
       return true;
     }
@@ -390,6 +390,7 @@ export function createHostAdapter(ctx, config = {}) {
     }
     if (!project) return next();
     if (foreignHost(exec)) return denial('UNSUPPORTED_TOOL', SAFE_MESSAGES.UNSUPPORTED_TOOL);
+    const signature = fingerprint(exec);
     let targets;
     try {
       targets = await targetsFor(exec, project);
@@ -398,8 +399,8 @@ export function createHostAdapter(ctx, config = {}) {
       return denialFromError(error);
     }
     if (!targets) return denial('INVALID_INPUT', SAFE_MESSAGES.INVALID_INPUT);
+    if (fingerprint(exec) !== signature) return denial('OPERATION_MISMATCH', SAFE_MESSAGES.OPERATION_MISMATCH);
     const gateInput = gateInputFor(targets);
-    const signature = fingerprint(exec);
 
     let verdict, current, versions, observed;
     try {
@@ -459,7 +460,7 @@ export function createHostAdapter(ctx, config = {}) {
         await artifactOperation(project.root, { id: decisionId, operationId, phase: 'prepare', expectedRevision: ledger.revision });
       }
       const checked = await gateProject(project.root, {
-        scopeId: options.scopeId, tool: 'write', paths: targets.paths, operationId,
+        scopeId: options.scopeId, ...gateInput, operationId,
       }, { observe: () => observe(project.root, exec, targets) });
       if (!checked.allowed) return denialFromVerdict(checked);
       const owner = leases.get(operationId);

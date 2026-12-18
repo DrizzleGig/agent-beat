@@ -302,7 +302,9 @@ export async function gateProject(root, { scopeId = 'default', tool = null, path
   const verdict = evaluateGate({ ledger, scopeId, tool, path, operation, observe: options.observe });
   if (operationId == null || (!verdict.allowed && verdict.code !== 'ARTIFACT_REQUIRED')) return verdict;
   const artifact = ledger.artifacts.find(a => a.id === operationId && a.status === 'prepared');
-  const match = tool === 'write' && artifact && artifact.scopeId === scopeId &&
+  const observedPatch = tool === 'patch' && typeof options.observe === 'function' && !operation.destructive;
+  const match = (tool === 'write' || observedPatch) && artifact && artifact.scopeId === scopeId &&
+    verdict.decisionIds.length === 1 && verdict.decisionIds[0] === artifact.decisionId &&
     artifact.files.length === operation.paths.length &&
     artifact.files.every(f => operation.paths.some(p => pathKey(p) === pathKey(f.path)));
   try {

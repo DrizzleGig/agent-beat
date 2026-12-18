@@ -1,6 +1,7 @@
 // Bind one declared write group to a decision. The actual writer is external.
 import { isDeepStrictEqual } from 'node:util';
 import { fail } from './errors.js';
+import { requiresLiteralChanges, reviewEdits } from './edit-review.js';
 import { captureEvidence, checkDescriptor, verifyEvidence } from './evidence.js';
 import { newAuditId, nowIso } from './ids.js';
 import { mutateLedger } from './ledger.js';
@@ -8,7 +9,7 @@ import { pathKey, relativePath } from './paths.js';
 import { evaluateGate } from './policy.js';
 import { normalizeEvidenceList } from './schema.js';
 import { currentImage, expectImage, gitState, readBlob } from './snapshots.js';
-import { OPERATION, sameImage } from './timeline.js';
+import { MAX_FILE_BYTES, OPERATION, sameImage } from './timeline.js';
 
 export const fileKey = path => pathKey(relativePath(path));
 export const hasOutputs = d => Boolean(d.chosen?.changes?.length && d.paths?.length);
@@ -153,13 +154,39 @@ export async function verifyOutputs(root, d, artifact) {
     return { evidence: await verifyEvidence(root, d), outputs: null };
   }
   if (artifact?.status !== 'recorded') fail('ARTIFACT_REQUIRED', '没有可验证的当前产物');
+  const literal = requiresLiteralChanges(d);
+  const edits = [];
+  let remaining = 2 * MAX_FILE_BYTES;
   for (const f of artifact.files) {
-    await readBlob(root, f.before);
-    await readBlob(root, f.after);
+    const prior = await readBlob(root, f.before);
+    const current = await readBlob(root, f.after);
     await expectImage(root, f.path, f.after);
+    if (!literal || !current) continue;
+    remaining -= (prior?.length ?? 0) + current.length;
+    if (remaining < 0) continue;
+    const before = prior?.toString('utf8') ?? '';
+    const after = current.toString('utf8');
+    if ((prior && !prior.equals(Buffer.from(before))) || !current.equals(Buffer.from(after))) continue;
+    edits.push({ path: f.path, before, after, existed: f.before.existed });
   }
   const evidence = await verifyInputs(root, d, artifact.files);
   if (artifact.results.some(r => r.failed)) fail('CHECK_FAILED', '产物未通过写前约定的检查', { results: artifact.results });
   const checks = artifact.results.length ? await verifyEvidence(root, { evidence: artifact.results, options: [] }) : [];
+  // Also covers manually recorded and older outputs. Keep mismatched bytes
+  // recoverable, but never tell a subsequent conversation they were verified.
+  if (literal) {
+    const options = { mode: d.routing?.mode, decision: d };
+    if (edits.length !== artifact.files.length || (reviewEdits(edits, options).length &&
+        reviewEdits(edits.map(logicalLines), options).length)) {
+      fail('OUTPUT_MISMATCH', '无法核对全部已选差分，请检查登记结果与原方案');
+    }
+  }
   return { evidence, outputs: { operationId: artifact.id, files: artifact.files, checks, verified: true } };
+}
+
+// Local patch tools may normalize CRLF and append one final newline.
+function logicalLines(edit) {
+  const before = edit.before.replaceAll('\r\n', '\n');
+  const after = edit.after.replaceAll('\r\n', '\n');
+  return { ...edit, before, after: before.endsWith('\n') ? after : after.replace(/\n$/, '') };
 }

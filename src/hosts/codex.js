@@ -1,6 +1,6 @@
 // Codex CLI PreToolUse adapter for apply_patch. Codex delivers the complete
 // patch in tool_input.command; this module extracts every target (including
-// both ends of a move), evaluates each against the shared gate, and returns a
+// both ends of a move), evaluates the entire patch against the shared gate, and returns a
 // deny decision when any target is not allowed. It never approves decisions,
 // prepares snapshots, records artifacts, or executes commands. Forwarded shell
 // events can be denied in the 'every' participation mode.
@@ -31,7 +31,7 @@ export async function codexPreToolUse(root, event, { scopeId = 'default' } = {})
       };
     }
     const cwd = typeof event.cwd === 'string' && event.cwd ? resolve(event.cwd) : rootPath;
-    const edits = patchEdits(command, parsed.operations.map(op => op.path));
+    const resolved = new Map();
     for (const value of parsed.paths) {
       const absolute = isAbsolute(value) ? resolve(value) : resolve(cwd, value);
       const rel = relative(rootPath, absolute);
@@ -42,32 +42,23 @@ export async function codexPreToolUse(root, event, { scopeId = 'default' } = {})
           reason: reasonText('UNSAFE_PATH', SAFE_MESSAGES.UNSAFE_PATH),
         };
       }
-      const path = toPosix(rel);
-      const observe = () => edits.filter(edit => edit.path === value).map(edit => ({ ...edit, path }));
-      let verdict = await gateProject(rootPath, { scopeId: scope, tool: 'write', path }, { observe });
-      if (verdict.allowed) continue;
-      let allowedByArtifact = false;
-      if (verdict.code === 'ARTIFACT_REQUIRED' && Array.isArray(verdict.decisionIds)) {
-        const ledger = await readLedger(rootPath);
-        for (const decisionId of verdict.decisionIds) {
-          const artifact = artifactFor(ledger, decisionId);
-          if (artifact?.status !== 'prepared') continue;
-          const checked = await gateProject(rootPath, {
-            scopeId: scope, tool: 'write', path, operationId: artifact.id,
-          }, { observe });
-          if (checked.allowed) {
-            allowedByArtifact = true;
-            break;
-          }
-          verdict = checked;
-        }
+      resolved.set(value, toPosix(rel));
+    }
+    const paths = parsed.operations.map(({ action, path, to }) => ({
+      action, path: resolved.get(path), ...(to ? { to: resolved.get(to) } : {}),
+    }));
+    const input = { scopeId: scope, tool: 'patch', paths };
+    const observe = () => patchEdits(rootPath, parsed, paths.map(op => op.path));
+    let verdict = await gateProject(rootPath, input, { observe });
+    if (verdict.code === 'ARTIFACT_REQUIRED' && verdict.decisionIds.length === 1) {
+      const artifact = artifactFor(await readLedger(rootPath), verdict.decisionIds[0]);
+      if (artifact?.status === 'prepared') {
+        verdict = await gateProject(rootPath, { ...input, operationId: artifact.id }, { observe });
       }
-      if (allowedByArtifact) continue;
-      return {
-        block: true,
-        code: typeof verdict.code === 'string' && verdict.code ? verdict.code : 'INTERNAL_ERROR',
-        reason: reasonText(verdict.code, SAFE_MESSAGES[verdict.code] ?? verdict.message, verdict.decisionIds),
-      };
+    }
+    if (!verdict.allowed) {
+      const code = safeCode(verdict);
+      return { block: true, code, reason: reasonText(code, SAFE_MESSAGES[code], verdict.decisionIds) };
     }
     return { block: false, code: null, reason: null };
   } catch (error) {

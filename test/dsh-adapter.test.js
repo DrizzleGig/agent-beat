@@ -869,7 +869,10 @@ test('an ordinary delegated choice receives a real file checkpoint on execution'
   assert.equal(choice.automation.applied, true);
   const ctx = fakeContext(root);
   apply(ctx, {});
-  const exec = execFor('write', '接口.txt', 912);
+  const unrelated = execFor('write', '接口.txt', 912);
+  assert.equal((await ctx.handlers['tools/pre-execute'](unrelated, allow)).info.code, 'DECISION_REQUIRED');
+  assert.equal((await readLedger(root)).artifacts.length, 0);
+  const exec = execWith('write', { file_path: '接口.txt', content: afterBytes.toString() }, 913);
   assert.equal((await ctx.handlers['tools/pre-execute'](exec, allow)).kind, 'allow');
   assert.equal(ctx.guards[0](exec), undefined);
   await writeFile(join(root, '接口.txt'), afterBytes);

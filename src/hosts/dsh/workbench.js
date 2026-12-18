@@ -73,7 +73,7 @@ function verificationView(artifact, current) {
   const verified = !problem && current?.verified === true;
   return {
     status: problem === 'ARTIFACT_DRIFT' ? 'drift' : failures.length ? 'check-failed'
-      : problem ? 'unverified' : verified ? 'verified' : 'unchecked',
+      : problem === 'OUTPUT_MISMATCH' ? 'unmatched' : problem ? 'unverified' : verified ? 'verified' : 'unchecked',
     verified, problem, checkCount: checks.length, failures,
   };
 }

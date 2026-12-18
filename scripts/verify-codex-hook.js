@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { reviewDecision } from '../src/core/requests.js';
+import { setParticipationMode } from '../src/core/decision-points.js';
 
 const CODEX_BIN = process.env.CODEX_BIN;
 const MODEL = process.env.CODEX_TEST_MODEL ?? 'gpt-6.3-astra';
@@ -425,6 +426,33 @@ try {
       allowedFileWritten: allowedText === 'allowed\n',
     },
   });
+
+  // Pending decisions alone would conceal lost operation types in the adapter.
+  for (const [name, patch, file, expected] of [
+    ['autoDelete', PATCH_DELETE, 'victim.txt', 'victim\n'],
+    ['autoMove', PATCH_MOVE, 'source.txt', 'old\n'],
+  ]) {
+    const run = await runPatch({ patch, finalText: DENY_DONE, prompt: 'Test the local patch gate.' });
+    scenario(name, run, { expectDeny: true, finalText: DENY_DONE, extra: {
+      noPendingDecisions: noPending,
+      destructiveDenied: run.toolOutputs.includes('DECISION_REQUIRED'),
+      originalPreserved: await readFile(join(project, file), 'utf8').catch(() => null) === expected,
+      moveTargetAbsent: !existsSync(join(project, 'moved.txt')),
+    } });
+  }
+  for (const mode of ['auto', 'critical', 'every']) {
+    await setParticipationMode(project, { mode, expectedRevision: (await readLedger(project)).revision }, 'local-terminal');
+    const file = mode + '.txt';
+    await writeFile(join(project, file), 'keep\n');
+    const run = await runPatch({
+      patch: '*** Begin Patch\n*** Add File: ' + file + '\n+\n*** End Patch\n',
+      finalText: DENY_DONE, prompt: 'Test a conflicting Add File in the temporary project.',
+    });
+    scenario(mode + 'AddConflict', run, { expectDeny: true, finalText: DENY_DONE, extra: {
+      conflict: run.toolOutputs.includes('CREATE_CONFLICT'),
+      originalPreserved: await readFile(join(project, file), 'utf8').catch(() => null) === 'keep\n',
+    } });
+  }
 
   const ledgerDir = join(project, '.agent-beat');
   const savedLedgerDir = join(project, '.agent-beat.saved');

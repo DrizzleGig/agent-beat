@@ -134,7 +134,7 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
       output.verified = false;
       output.problem = error.code;
       output.status = artifact.results?.some(result => result.failed) || error.code === 'CHECK_FAILED'
-        ? 'check-failed' : 'recorded';
+        ? 'check-failed' : error.code === 'OUTPUT_MISMATCH' ? 'unmatched' : 'recorded';
     }
   }
   return context;

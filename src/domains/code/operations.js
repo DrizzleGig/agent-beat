@@ -1,6 +1,6 @@
 // Explicit operations only. Never infer the effects of arbitrary shell strings.
 import { fail } from '../../core/errors.js';
-import { projectPath, projectPathSync, relativePath, sensitivePath } from '../../core/paths.js';
+import { pathKey, projectPath, projectPathSync, relativePath, sensitivePath } from '../../core/paths.js';
 
 const readTools = new Set(['read', 'inspect', 'list', 'search']);
 const localTools = new Set(['write', 'edit', 'create', 'format', 'patch', 'delete', 'move']);
@@ -30,6 +30,9 @@ export function describeOperation({ tool, path, paths }) {
     return target;
   });
   const all = targets.flatMap(t => t.to ? [t.path, t.to] : [t.path]);
+  if (action === 'patch' && new Set(all.map(pathKey)).size !== all.length) {
+    fail('INVALID_INPUT', '补丁不能对同一目标声明多个操作，请合并为一次更新');
+  }
   if (action === 'move' && all.length !== 2) fail('INVALID_INPUT', '移动需要源路径和目标路径');
   if (tool != null && !readTools.has(action) && !localTools.has(action) && !irreversible.has(action)) {
     return { type: 'unknown', paths: all };
@@ -41,17 +44,23 @@ export function describeOperation({ tool, path, paths }) {
     type: action === 'summary' ? 'summary' : 'write',
     format: action === 'format',
     destructive: targets.some(t => t.action === 'delete' || t.action === 'move'),
+    creates: targets.filter(t => t.action === 'create').map(t => t.path),
     paths: all,
   };
+}
+
+function inspectTarget(operation, path, info) {
+  if (!info || operation.type !== 'write') return;
+  if (!info.isFile() && !operation.destructive) fail('UNSAFE_PATH', '普通写入仅支持具体文件');
+  // Both patch hosts can truncate an existing file when given an Add header.
+  if (operation.creates.includes(path)) operation.createConflict = true;
 }
 
 export async function inspectOperation(root, input) {
   const operation = describeOperation(input);
   for (const path of operation.paths) {
     const { info } = await projectPath(root, path);
-    if (info && !info.isFile() && operation.type === 'write' && !operation.destructive) {
-      fail('UNSAFE_PATH', '普通写入仅支持具体文件');
-    }
+    inspectTarget(operation, path, info);
   }
   return operation;
 }
@@ -60,9 +69,7 @@ export function inspectOperationSync(root, input) {
   const operation = describeOperation(input);
   for (const path of operation.paths) {
     const { info } = projectPathSync(root, path);
-    if (info && !info.isFile() && operation.type === 'write' && !operation.destructive) {
-      fail('UNSAFE_PATH', '普通写入仅支持具体文件');
-    }
+    inspectTarget(operation, path, info);
   }
   return operation;
 }
