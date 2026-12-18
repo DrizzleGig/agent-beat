@@ -103,3 +103,15 @@
 **覆盖边界**　写入检查依赖宿主实际转发的事件。逐项确认会拒绝已转发的已知 shell 和未支持的写入请求。复杂实现和错字修正可能需要人工核对。自动模式仍可能遗漏缺少可见信号的取舍。
 
 详见[写入检查与产物核验](write-review.md) · [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.8.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.8.0)
+
+## 14. 0.9.0 发布说明（2026-12-18）
+
+- 在 DSH 决策树搜索 `report.md:3`，可找到影响第 3 行的决定。打开“结果与依据”查看哪些字段已按选择修改、哪些仍是原文。文件在外部改动后，刷新会清除失效的行号。独立面板、`agent-beat compile --json` 和 `beat_compile` 也提供可核验的位置。
+- DSH、Claude Code 和 Codex 会比较同一文件改动前后的文本。自动模式能识别更多未提案的取舍，例如更换报告读者、改变保存期限或调整 SQL 比较条件。
+- 对于未绑定提案的已有 JSON 对象或数组文件，若两版合计不超过 128 Ki 个代码单元，且能核实只有字符串外的空白变化，写入检查可放行这次排版调整。
+
+**升级**　运行 `npm install -g agent-beat@0.9.0`。请同步升级 CLI、面板和 DSH 插件。v4 账本无需迁移，v1 至 v3 项目先运行 `agent-beat migrate --json` 查看迁移预览。
+
+**限制**　同一选项的全部变化仍需一次提交，部分落实会提示核验失败。写入检查依赖宿主转发的事件。30 条合成样本中，自动模式漏掉了 16 条重要取舍中的 3 条。样本参与了规则开发，不能据此推断实际使用的准确率。
+
+详见[按行追溯与决策发现](v0.9-development.md) · [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.9.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.9.0)

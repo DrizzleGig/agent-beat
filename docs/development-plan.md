@@ -2,7 +2,7 @@
 
 ## 2026-12-16 接手后的开发计划
 
-正式版为 `0.8.1`，当前开发版本为 `0.9.0-dev.0`。详见[本轮计划、定位示例与回放结果](v0.9-development.md)、[写入检查与产物核验](write-review.md)、[决策树工作台](phase-11-workbench.md)、[交互、底层逻辑和验证](phase-10-decision-review.md)与[开源项目选择](open-source-research.md)。目标是让用户随时接管影响结果的选择，维持 AI 执行日常工作的效率。
+正式版为 `0.9.0`。详见[按行追溯与决策发现](v0.9-development.md)、[写入检查与产物核验](write-review.md)、[决策树工作台](phase-11-workbench.md)、[交互、底层逻辑和验证](phase-10-decision-review.md)与[开源项目选择](open-source-research.md)。目标是让用户随时接管影响结果的选择，维持 AI 执行日常工作的效率。
 
 | 阶段 | 交付与验收 | 状态 |
 | --- | --- | --- |

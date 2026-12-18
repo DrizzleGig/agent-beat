@@ -2,19 +2,21 @@
 
 **Keep control of choices that change the outcome.** Review the question, alternatives, recommendation, evidence and actual result. Follow a file or a fact back to the responsible decision, choose differently and continue on a new branch.
 
-[0.8.1 写入检查与产物核验](docs/write-review.md) · [0.7.0 决策树交互与截图](docs/phase-11-workbench.md) · [中文使用与实现说明](docs/phase-10-decision-review.md) · [开源项目调研](docs/open-source-research.md) · [Development plan](docs/development-plan.md)
+[0.9.0 按行追溯与决策发现](docs/v0.9-development.md) · [写入检查与产物核验](docs/write-review.md) · [0.7.0 决策树交互与截图](docs/phase-11-workbench.md) · [中文使用与实现说明](docs/phase-10-decision-review.md) · [开源项目调研](docs/open-source-research.md) · [Development plan](docs/development-plan.md)
 
-## Developing 0.9.0
+## What's new in 0.9.0
 
-The current source is `0.9.0-dev.0`. The published version is still `0.8.1`. Search the DSH tree for `report.md:3` to find an exact recorded change on that line. Refresh after editing a file. The local panel and `beat_compile` also report field locations when the current file can be matched. See the [development notes and measured gaps](docs/v0.9-development.md).
+Search the DSH tree for `report.md:3` to find the decisions behind changes on that line. Open **结果与依据** to see which selected fields changed and which still contain the original text. Refresh after editing a file. The local panel and `beat_compile` also report field locations when the current file matches the recorded version.
 
-## Upgrading to 0.8.1
+Automatic mode compares edits within a file to catch unplanned choices such as a change in audience or a change to a SQL comparison. Detection depends on the edits each host forwards. See the [examples and measured gaps](docs/v0.9-development.md).
+
+## Upgrading to 0.9.0
 
 DSH and Codex reject `Add File` on an existing target in every mode. Delete and move remain unsupported even with prepared snapshots. DSH, Claude Code and Codex compare supported edits against the original file. Submit all changes in one chosen option together. Open **结果与依据** in the DSH tree to see mismatches, failed checks and file changes.
 
 Open **Agent Beat 决策树** from the DSH right sidebar's Start page. Follow the highlighted path, collapse branches and select a pending question to bring it back into view. Review the impact below a candidate before confirming. The [workbench guide](docs/phase-11-workbench.md) shows the narrow and wide layouts.
 
-Install the latest published release with `npm install -g agent-beat`. To test this checkout before publication, run `npm pack` and install the resulting tarball in an isolated project. Use the CLI, panel and DSH bundle from the same version. Projects already using the v4 ledger from 0.6.0 through 0.8.0 need no migration. Existing v1–v3 ledgers need an explicit upgrade to v4. Stop older writers first. Run `agent-beat migrate --json`, review the report, then use `agent-beat migrate --apply --expected-revision <revision> --expected-hash <hash>` in the intended project. The original ledger is archived locally. No migration runs on startup.
+Install with `npm install -g agent-beat@0.9.0`. Use the CLI, panel and DSH bundle from the same version. Projects already using the v4 ledger need no migration. Existing v1–v3 ledgers need an explicit upgrade to v4. Stop older writers first. Run `agent-beat migrate --json`, review the report, then use `agent-beat migrate --apply --expected-revision <revision> --expected-hash <hash>` in the intended project. The original ledger is archived locally. No migration runs on startup.
 
 ### Who decides
 
