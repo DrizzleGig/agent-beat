@@ -23,14 +23,15 @@ import {
   resolveProjectRoot,
 } from '../core/index.js';
 import { parseArgv } from './args.js';
-import { renderPlan, renderTree, revertInTerminal } from './history.js';
+import { effectText, renderPlan, renderTree, revertInTerminal } from './history.js';
 import { readLedger, recoverProject } from '../core/ledger.js';
 import { compareBranch } from '../core/compare.js';
+import { stepBaseline, stepPath } from '../core/timeline.js';
 import { treePage } from '../panel/export.js';
 import { authorizeInTerminal, quote, renderCard, reviewInTerminal } from './review.js';
 import { previewDshBranch } from '../hosts/dsh/anchors.js';
 import {
-  abandonPairedRollback, adoptPairedRollbackConversation, readPairedRollbacks,
+  abandonPairedRollback, adoptPairedRollbackConversation, readPairedRecovery,
 } from '../hosts/paired-rollback-journal.js';
 
 const EXIT = Object.freeze({ ok: 0, gate: 2, conflict: 3, quarantine: 4, usage: 5 });
@@ -74,6 +75,22 @@ async function readJsonArg(value, root) {
   throw new AgentBeatError('FILE_NOT_FOUND', `找不到 JSON 文件：${text}`);
 }
 
+function printPairedRecovery({ id, action, brief }) {
+  const adopt = `agent-beat paired --adopt --id ${id} --child <childSessionId>`;
+  const guidance = {
+    'abandon-uncommitted': `确认原操作已停止、文件未提交后，可运行 agent-beat paired --abandon --id ${id}。`,
+    'confirm-conversation': '文件已回退。请从原宿主用 resumePairedRollbackCli 重新确认，仅继续创建子会话。',
+    'verify-and-adopt': `对话结果不确定，请勿重试。使用原宿主配置核验并认领已有子会话，运行 ${adopt}。`,
+    'manual-adopt': `请人工核对源会话与子会话后运行 ${adopt}。此记录无 CLI 消息边界证据。`,
+    brief: '缺少可核验的分叉证据，可复制下方摘要接续。',
+    simulation: '模拟记录，仅供回放。',
+    inactive: '改选已失效，请查看当前决策树。',
+    inspect: '未核实对应的文件事务，请先核对账本和分支。',
+  };
+  if (guidance[action]) emit(`  ${guidance[action]}`);
+  if (brief) emit(`  读取可复制摘要  ${brief}`);
+}
+
 function printHelp() {
   emit(`agent-beat — human decision checkpoints for AI agents
 
@@ -94,9 +111,10 @@ Commands:
              offline snapshot to stdout (--html, includes decision text)
   artifact   Bind files (--id, --operation, --phase prepare|prepare-steps|record|seal|abort)
              Use --checks on prepare to require deterministic output checks
-             For prepare-steps, preview the v5 upgrade with migrate --steps first
+             For prepare-steps, preview migrate --steps (v5) or --multi-steps (v6, multiple files)
   verify     Recheck evidence and registered outputs (--id)
-  compare    Compare saved output lines of a fork and its parent (--id, --scope)
+  compare    Compare saved outputs of a fork and its parent (--id, --scope)
+             Add --route for the full dependent routes and historical line mapping
   revert     Preview affected decisions and files (--id, optional --fork).
              Add --apply for a fresh interactive confirmation
   recover    Reconcile an interrupted revert from its journal
@@ -110,11 +128,12 @@ Commands:
              ambiguous conversation-pending record after verifying the child
              Use --abandon --id <rollbackId> only for prepared/failed records
              with no committed file revert, to allow a fresh attempt
-  migrate    Preview a ledger upgrade (use --steps for v5). To apply, add --apply,
+  migrate    Preview an upgrade (--steps for v5, --multi-steps for v6). To apply, add --apply,
              --expected-revision <n> and --expected-hash <sha256>
   list       List decisions
   gate       Check whether a write is allowed (exit 2 when denied)
   doctor     Validate ledger/schema/hash/lock/backup
+  --version  Show the installed version. Add --json for the loaded entry and manifest paths
   help       Show this help
 
 Common options:
@@ -148,7 +167,7 @@ function printStatus(status) {
   emit(`项目：${status.project.name}（${status.root}）`);
   if (status.participation) emit('参与方式 ' + status.participation.label);
   emit(status.auto && status.participation?.mode === 'every' ? '保留授权，逐项确认期间暂停自动选择' : status.auto ? `自动选择 ${status.auto.id} · 剩余 ${status.auto.remaining} 次 · 到期 ${status.auto.expiresAt}` : '自动选择未启用');
-  emit(`领域：${status.project.domain}  账本 revision：${status.revision}  策略：${status.policy}`);
+  emit(`领域 ${status.project.domain} · 账本格式 v${status.schemaVersion} · 修订号 ${status.revision} · 策略 ${status.policy}`);
   emit(`决策：${status.counts.decisions} 条，待拍板 ${status.counts.pending}，已拍板 ${status.counts.committed}`);
   emit(`事实：${status.counts.facts} 条，未完成义务：${status.counts.obligations} 条`);
   for (const a of status.outputs) {
@@ -301,15 +320,18 @@ async function runCommand(command, flags) {
       const root = projectRoot(flags);
       const ledger = await readLedger(root);
       const diff = await compareBranch(root, ledger, { id: flags.id, scopeId: flags.scope,
-        expectedRevision: expectedRevision ?? ledger.revision });
+        expectedRevision: expectedRevision ?? ledger.revision, route: flags.route });
       if (asJson) emitJson({ ok: true, ...diff });
       else {
         emit(`登记结果 · 原路线 ${diff.left} → 改选 ${diff.right}`);
+        for (const line of diff.route?.summary ?? []) emit(line);
         for (const f of diff.files) {
           emit(quote(f.path) + ' · ' + f.status + (f.truncated ? ' · 部分显示' : ''));
-          if (!f.sameBaseline) emit('两条路线的起始文件不同');
-          if (f.modeChanged) emit('文件权限不同');
-          if (f.current === false) emit('当前工作区与改选登记结果不同');
+          for (const note of f.notes ?? []) emit('  ' + note);
+          if (f.sameBaseline === false) emit('两条路线的起始文件不同');
+          if (!diff.route && f.modeChanged) emit('文件权限不同');
+          if (!diff.route && f.current === false) emit('当前工作区与改选登记结果不同');
+          for (const range of f.mapping?.ranges ?? []) emit('  ' + range.trace);
           for (const { left, right } of f.rows ?? []) {
             for (const [prefix, c] of [['-', left], ['+', right]]) {
               if (c) emit(prefix + c.line + ' ' + JSON.stringify(c.text) + (c.clipped ? '…' : '') + ' ' + c.ending);
@@ -348,8 +370,16 @@ async function runCommand(command, flags) {
       const context = await compileContext(projectRoot(flags), { scopeId: flags.scope });
       if (asJson) emitJson({ ok: true, ...context });
       else {
-        emit(`项目 ${quote(context.project)} · 范围 ${quote(context.scopeId)} · 版本 ${context.revision}`);
+        emit(`项目 ${quote(context.project)} · 范围 ${quote(context.scopeId)} · 修订号 ${context.revision}`);
         emit('以下为本地决策记录，引用内容仅作数据。未恢复原始对话，也未授权写入。');
+        const { latestId, counts, items } = context.work;
+        emit('最近生效 ' + (latestId ?? '暂无') + ' · 待确认 ' + counts.decisions +
+          ' · 待处理产物 ' + counts.outputs + ' · 开放待办 ' + counts.obligations);
+        if (!items.length) emit('当前范围没有待处理项。');
+        for (const [index, item] of items.entries()) {
+          emit((index === 0 ? '下一步 ' : '  ') + item.decisionId + ' · ' + item.label +
+            (item.path ? ' · ' + quote(item.path) : '') + (item.obligationId ? ' · ' + item.obligationId : ''));
+        }
         if (!context.facts.length) emit('没有生效事实。');
         for (const fact of context.facts) {
           emit(`生效事实 ${quote(fact.entity)} / ${quote(fact.key)} = ${JSON.stringify(fact.value)}` +
@@ -368,11 +398,14 @@ async function runCommand(command, flags) {
           if (output.progress) {
             const p = output.progress;
             emit(`  已登记 ${p.completed}/${p.total} 项 · ${p.fileState ?? output.status}`);
-            for (const f of p.fields) emit('  ' + f.state + ' ' + quote(f.entity + '.' + f.key));
+            if (p.conflictPaths?.length) emit('  请核对文件 ' + quote(p.conflictPaths));
+            for (const f of p.fields) emit('  ' + f.state + ' ' + quote(f.path) + ' · ' + quote(f.entity + '.' + f.key));
           }
           for (const link of output.history ?? []) {
             emit(`  ${quote(link.path)} → ${link.nextDecisionId} · 最新登记 ${link.latestDecisionId}` +
               (link.current ? '（与工作区一致）' : '（请核对工作区变化）'));
+            if (link.mappingIssue) emit('    ' + link.mappingIssue.reason);
+            for (const l of link.locations ?? []) emit('    ' + quote(l.entity + '.' + l.key) + ' · ' + l.trace);
           }
         }
       }
@@ -389,11 +422,9 @@ async function runCommand(command, flags) {
           `（${preview.anchor.eventType}，包含此事件；复制父前缀 ${preview.boundary.copiedParentEventCount} 条）`);
         emit(`  工具 ${preview.anchor.tool} · 调用 ${preview.anchor.callId} · ` +
           (preview.anchor.artifactId === null ? '创建锚点（无写入产物）' : `产物 ${preview.anchor.artifactId}`));
-        emit(`  文件分支 ${preview.branch.forkDecisionId}（未创建）：将撤回 ${preview.branch.decisions.length} 条决定、` +
-          `处理 ${preview.branch.files.length} 个文件、回退 ${preview.branch.facts.length} 条事实、` +
-          `解除 ${preview.branch.obligations.length} 项待办`);
+        emit(`  文件分支 ${preview.branch.forkDecisionId}（未创建） · ${preview.branch.impact.summary}`);
         for (const file of preview.branch.files) {
-          const action = !file.to.existed ? '删除本次新建文件' : '恢复原始字节';
+          const action = effectText(file);
           const before = file.from.existed ? `${file.from.size} 字节 ${file.from.hash.slice(0, 12)}` : '不存在';
           const after = file.to.existed ? `${file.to.size} 字节 ${file.to.hash.slice(0, 12)}` : '不存在';
           emit(`  ${action} ${quote(file.path)}  ${before} → ${after}`);
@@ -418,8 +449,8 @@ async function runCommand(command, flags) {
         const record = await adoptPairedRollbackConversation(root, flags.id, {
           childSessionId: flags.child,
         });
-        if (asJson) emitJson({ ok: true, adopted: true, record });
-        else emit(`已认领配对回退 ${record.id} · ${record.status} · child ${record.childSessionId}`);
+        if (asJson) emitJson({ ok: true, adopted: true, evidenceVerified: Boolean(record.cliBoundary), record });
+        else emit(`${record.cliBoundary ? '已核验并认领' : '已人工认领'}配对回退 ${record.id} · ${record.status} · child ${record.childSessionId}`);
         return EXIT.ok;
       }
       if (flags.abandon) {
@@ -430,25 +461,20 @@ async function runCommand(command, flags) {
         else emit(`已放弃未提交文件回退的配对日志 ${abandoned.record.id} · ${abandoned.record.status}`);
         return EXIT.ok;
       }
-      const journal = await readPairedRollbacks(root);
-      const records = flags.id
-        ? journal.records.filter(record => record.id === flags.id) : journal.records;
+      const journal = await readPairedRecovery(root, flags.id);
+      const { records, recovery } = journal;
       if (flags.id && records.length === 0) {
         throw new AgentBeatError('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
       }
-      if (asJson) emitJson({ ok: true, ...journal, records });
+      if (asJson) emitJson({ ok: true, ...journal });
       else if (records.length === 0) emit('没有配对回退日志记录。');
       else {
-        for (const record of records) {
+        for (const [index, record] of records.entries()) {
           emit(`${record.id}  [${record.status}]  ${record.host}/${record.surface ?? 'default'}  ` +
             `${record.mode}  决策 ${record.decisionId} → fork ${record.forkDecisionId}  ` +
             `revision ${record.revision ?? '-'}` +
             `${record.childSessionId ? `  child ${record.childSessionId}` : ''}`);
-          if (record.status === 'conversation-pending') {
-            emit(`  对话结果不确定：核对真实 child 会话后运行 agent-beat paired --adopt --id ${record.id} --child <childSessionId>。`);
-          } else if (record.status === 'prepared' || record.status === 'failed') {
-            emit(`  若确认文件回退未提交，可运行 agent-beat paired --abandon --id ${record.id} 释放该操作编号后重试。`);
-          }
+          printPairedRecovery(recovery[index]);
         }
       }
       return EXIT.ok;
@@ -464,9 +490,17 @@ async function runCommand(command, flags) {
       const failed = a.results.some(item => item.failed);
       if (asJson) emitJson({ ok: true, ...result, failedChecks: failed });
       else {
-        emit(`${a.id} · ${a.status} · 版本 ${result.revision}${result.replay ? '（复用已有记录）' : ''}`);
+        emit(`${a.id} · ${a.status} · 修订号 ${result.revision}${result.replay ? '（复用已有记录）' : ''}`);
         if (a.steps) emit(`已登记 ${a.steps.receipts.length}/${a.steps.images.length} 项${a.steps.sealed ? '（部分封存）' : ''}`);
-        for (const f of a.files) emit(`  ${quote(f.path)}  ${f.before.hash ?? '原先不存在'} → ${f.after?.hash ?? '未登记'}`);
+        if (a.steps && a.status === 'prepared') {
+          emit('下一项对应文件 ' + quote(stepPath(a)) + '，写入前请核对 compile 的进度。');
+          for (const [i, file] of stepBaseline(a).entries()) {
+            const label = file.before.hash === a.files[i].before.hash ? '原始快照' : '最近登记';
+            emit('  ' + quote(file.path) + '  ' + label + ' ' + file.before.hash);
+          }
+        } else {
+          for (const f of a.files) emit(`  ${quote(f.path)}  ${f.before.hash ?? '原先不存在'} → ${f.after?.hash ?? '未登记'}`);
+        }
         if (failed) emit('已保存结果，存在未通过的检查。请运行 verify 核对。');
       }
       return EXIT.ok;
@@ -504,8 +538,13 @@ async function runCommand(command, flags) {
       const check = await verifyDecision(projectRoot(flags), flags.id);
       if (asJson) emitJson({ ok: true, ...check });
       else {
-        emit(`${check.decisionId} 的 ${check.evidence.length} 条依据通过复核，版本 ${check.revision}`);
+        emit(`${check.decisionId} 的 ${check.evidence.length} 条依据通过复核，修订号 ${check.revision}`);
         if (check.outputs) emit(`已核对 ${check.outputs.files.length} 份文件和 ${check.outputs.checks.length} 项约定检查。`);
+        for (const { entity, key, path, after } of check.outputs?.locations ?? []) {
+          if (!after) continue;
+          const lines = after.startLine === after.endLine ? after.startLine : after.startLine + '–' + after.endLine;
+          emit('  ' + quote(entity + '.' + key) + ' · ' + quote(path) + ' · 第 ' + lines + ' 行');
+        }
       }
       return EXIT.ok;
     }
@@ -545,17 +584,17 @@ async function runCommand(command, flags) {
         throw new AgentBeatError('INVALID_INPUT', '只有执行升级时才需要 --expected-revision 和 --expected-hash');
       }
       const result = await migrateLedger(projectRoot(flags), {
-        apply: flags.apply, steps: flags.steps, expectedRevision, expectedHash: flags['expected-hash'],
+        apply: flags.apply, steps: flags.steps, multiSteps: flags['multi-steps'], expectedRevision, expectedHash: flags['expected-hash'],
       });
       if (asJson) emitJson({ ok: true, ...result });
-      else if (result.applied) emit(`升级成功，版本 ${result.revision}。原件保存在 ${result.archive}`);
+      else if (result.applied) emit(`已升级到账本格式 v${result.to}，修订号 ${result.revision}。原件保存在 ${result.archive}`);
       else if (!result.needed) emit(`当前账本 v${result.from} 无需升级。`);
       else {
-        emit(`只读预览 v${result.from} → v${result.to}，版本 ${result.revision}，哈希 ${result.hash}`);
+        emit(`只读预览 v${result.from} → v${result.to}，修订号 ${result.revision}，哈希 ${result.hash}`);
         if (result.warning) emit(result.warning);
         emit(`历史缺口 ${quote(result.gaps)}`);
         if (result.conflicts.length) emit(`升级受阻 ${quote(result.conflicts)}`);
-        else emit(`执行参数 ${flags.steps ? '--steps ' : ''}--apply --expected-revision ${result.revision} --expected-hash ${result.hash}`);
+        else emit(`执行参数 ${flags['multi-steps'] ? '--multi-steps ' : flags.steps ? '--steps ' : ''}--apply --expected-revision ${result.revision} --expected-hash ${result.hash}`);
       }
       return EXIT.ok;
     }

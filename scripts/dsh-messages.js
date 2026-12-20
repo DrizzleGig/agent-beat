@@ -1,4 +1,4 @@
-// Minimal loopback Messages API events shared by isolated DSH trials.
+// Minimal loopback Messages API events for isolated DSH and Claude Code trials.
 export const sse = (res, events) => {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive',
@@ -6,10 +6,10 @@ export const sse = (res, events) => {
   for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   res.end();
 };
-const messageStart = id => ['message_start', {
+const messageStart = (id, model = 'deepseek-flash') => ['message_start', {
   type: 'message_start',
   message: {
-    id, type: 'message', role: 'assistant', model: 'deepseek-flash', content: [],
+    id, type: 'message', role: 'assistant', model, content: [],
     stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 },
   },
 }];
@@ -17,15 +17,15 @@ const messageDelta = stopReason => ['message_delta', {
   type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 12 },
 }];
 const stop = ['message_stop', { type: 'message_stop' }];
-export const textEvents = (id, text) => [
-  messageStart(id),
+export const textEvents = (id, text, model) => [
+  messageStart(id, model),
   ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
   ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }],
   ['content_block_stop', { type: 'content_block_stop', index: 0 }],
   messageDelta('end_turn'), stop,
 ];
-export const toolEvents = (id, toolName, input) => [
-  messageStart(id),
+export const toolEvents = (id, toolName, input, model) => [
+  messageStart(id, model),
   ['content_block_start', {
     type: 'content_block_start', index: 0,
     content_block: { type: 'tool_use', id, name: toolName, input: {} },

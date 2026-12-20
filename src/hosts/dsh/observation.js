@@ -66,21 +66,22 @@ export function createSuggestions() {
   function list(session, ledger) {
     return current(session, ledger)?.items ?? [];
   }
-  function remember(session, ledger, items, revision = ledger.revision, dismissed = []) {
+  // Only the visible list is capped. Keep dismissed fingerprints until the
+  // session or revision changes, without retaining the dismissed excerpts.
+  function remember(session, ledger, items, revision = ledger.revision, dismissed = new Set()) {
     sessions.set(session, {
-      project: ledger.project.id, sessionId: session.id, revision, items: items.slice(0, MAX_HINTS),
-      dismissed: dismissed.slice(-MAX_HINTS),
+      project: ledger.project.id, sessionId: session.id, revision, items: items.slice(0, MAX_HINTS), dismissed,
     });
   }
   function add(session, ledger, batch) {
     if (!session?.id || !batch.length) return;
-    const dismissed = current(session, ledger)?.dismissed ?? [];
+    const dismissed = current(session, ledger)?.dismissed;
     const prior = list(session, ledger);
     const present = new Set(prior.map(key));
     const additions = [];
     for (const item of batch) {
       const fingerprint = key(item);
-      if (present.has(fingerprint) || dismissed.includes(dismissedKey(item))) continue;
+      if (present.has(fingerprint) || dismissed?.has(dismissedKey(item))) continue;
       present.add(fingerprint);
       additions.push({ ...item, id: randomUUID() });
     }
@@ -92,8 +93,9 @@ export function createSuggestions() {
   function dismiss(session, ledger, id) {
     const state = current(session, ledger);
     const item = state?.items.find(h => h.id === id);
-    if (item) remember(session, ledger, state.items.filter(h => h.id !== id), ledger.revision,
-      [...state.dismissed, dismissedKey(item)]);
+    if (!item) return;
+    state.dismissed.add(dismissedKey(item));
+    state.items = state.items.filter(h => h.id !== id);
   }
   function reviewed(session, ledger, revision, scopeId, consumedId) {
     // Carry forward only unrelated public quotes after an acknowledged human

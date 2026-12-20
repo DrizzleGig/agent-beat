@@ -1,6 +1,7 @@
-// Offline release-readiness audit for the first GitHub/npm release.
+// Offline release-readiness audit for GitHub and npm.
 // It never commits, pushes, tags, publishes, fetches, or reads credentials.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +42,7 @@ export function readGitState(cwd = ROOT) {
   };
 }
 
-export function auditRelease({ pkg, git } = {}) {
+export function auditRelease({ pkg, git, lock } = {}) {
   const blockers = [];
   const warnings = [];
   const blocker = (code, message) => blockers.push({ code, message });
@@ -51,6 +52,12 @@ export function auditRelease({ pkg, git } = {}) {
     return { ok: false, blockers, warnings };
   }
   if (!pkg.name) blocker('MISSING_PACKAGE_NAME', 'package.json has no name');
+  const locked = lock?.packages?.[''];
+  if (!locked || lock.name !== pkg.name || lock.version !== pkg.version ||
+      !['name', 'version', 'bin', 'engines', 'dependencies', 'devDependencies'].every(key =>
+        isDeepStrictEqual(locked[key], pkg[key]))) {
+    blocker('LOCKFILE_MISMATCH', 'package-lock.json is missing or its root metadata differs from package.json');
+  }
   if (pkg.private === true) blocker('PACKAGE_PRIVATE', 'package.json is marked private');
   if (!SEMVER.test(String(pkg.version ?? ''))) blocker('INVALID_VERSION', 'package.json version is not semver');
   if (!pkg.license) blocker('MISSING_LICENSE', 'package.json has no license');
@@ -95,18 +102,19 @@ export function auditRelease({ pkg, git } = {}) {
   };
 }
 
-function readPackage(cwd = ROOT) {
+function readMetadata(name) {
   try {
-    return JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
+    return JSON.parse(readFileSync(join(ROOT, name), 'utf8'));
   } catch {
     return null;
   }
 }
 
 function main(argv) {
-  const pkg = readPackage();
+  const pkg = readMetadata('package.json');
+  const lock = readMetadata('package-lock.json');
   const git = readGitState();
-  const audit = auditRelease({ pkg, git });
+  const audit = auditRelease({ pkg, git, lock });
   if (argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify(audit, null, 2)}\n`);
   } else {

@@ -6,9 +6,8 @@ import { artifactFor, hasOutputs, verifyOutputs } from './artifacts.js';
 import { fail } from './errors.js';
 import { parentsOf } from './graph.js';
 import { readLedger } from './ledger.js';
-import { currentImage } from './snapshots.js';
-import { stepImages, stepProgress } from './steps.js';
-import { sameImage } from './timeline.js';
+import { inspectStepFiles, stepProgress } from './steps.js';
+import { workSummary } from './work.js';
 import { addOutputHistory } from './output-history.js';
 import { OPEN_DECISION_STATUSES, assertCurrentLedger } from './schema.js';
 
@@ -129,15 +128,7 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
     if (artifact?.steps) {
       output.progress = stepProgress(decision, artifact);
       if (artifact.status === 'prepared') {
-        try {
-          const actual = await currentImage(root, artifact.files[0].path);
-          const { current, next } = stepImages(artifact);
-          output.progress.fileState = sameImage(current, actual) ? 'current' :
-            sameImage(next, actual) ? 'awaiting-record' : 'conflict';
-        } catch (error) {
-          if (!error.code) throw error;
-          output.progress.fileState = 'conflict';
-        }
+        Object.assign(output.progress, await inspectStepFiles(root, artifact, { forDisplay: true }));
       }
     }
     if (artifact?.status !== 'recorded') continue;
@@ -158,6 +149,7 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
     }
   }
   await addOutputHistory(root, ledger, context.outputs, byId);
+  context.work = workSummary(ledger, scopeId, context.outputs);
   return context;
 }
 

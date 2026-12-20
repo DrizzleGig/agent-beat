@@ -9,7 +9,7 @@ import {
   dshAnchorPath, previewDshBranch, readDshAnchors, recordDshAnchor, recordDshCreationAnchor,
 } from '../src/hosts/dsh/anchors.js';
 import {
-  dshBranchPath, readDshBranches, transitionDshBranch,
+  dshBranchPath, readDshBranches,
 } from '../src/hosts/dsh/branches.js';
 import { adoptDshBranch, executeDshBranch } from '../src/hosts/dsh/branch-action.js';
 import { executePairedRollbackDsh } from '../src/hosts/dsh/paired-host.js';
@@ -39,10 +39,12 @@ function environment({ root, sourceSessionId, sourceEventSeq, callId = CALL_ID, 
   };
   sessions.set(sourceSessionId, {
     isSeeded: false, cwd: root, inheritedEventCount: 0, cursor: sourceEventSeq,
-    events: [{ seq: sourceEventSeq, type: 'tool/call', data: { callId, name: tool } }],
+    events: [...Array.from({ length: sourceEventSeq }, (_, seq) => ({ seq, type: 'session/meta', data: {} })),
+      { seq: sourceEventSeq, type: 'tool/call', data: { callId, name: tool } }],
   });
   const workspace = {
     id: 'workspace-1',
+    path: root,
     sessionIds: [sourceSessionId],
     async attachSession(childId) {
       state.attachCalls.push(childId);
@@ -96,7 +98,7 @@ function environment({ root, sourceSessionId, sourceEventSeq, callId = CALL_ID, 
             state.lastChildId = childId;
             sessions.set(childId, {
               isSeeded: true, cwd: parent.cwd, inheritedEventCount: atSeq + 1, cursor: atSeq,
-              events: parent.events.filter(event => event.seq <= atSeq),
+              events: structuredClone(parent.events.filter(event => event.seq <= atSeq)),
             });
             if (state.throwAfterCreate) {
               state.throwAfterCreate = false;
@@ -156,7 +158,7 @@ test('a confirmed branch commits the file revert as dsh-command and forks the an
 test('a failed DSH fork leaves the file revert committed and retry only repeats the session fork', async t => {
   const { root, id, sessionId, eventSeq } = await anchored(t);
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
-  env.state.failNextFork = 'FORK_TRANSPORT';
+  env.state.failNextFork = 'session/fork-unavailable';
   await assert.rejects(
     executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
     { code: 'DSH_BRANCH_FORK_FAILED' },
@@ -166,7 +168,7 @@ test('a failed DSH fork leaves the file revert committed and retry only repeats 
   assert.equal(ledger.transactions.length, 1);
   let branch = (await readDshBranches(root, { ledger })).branches[0];
   assert.equal(branch.status, 'fork-failed');
-  assert.equal(branch.errorCode, 'FORK_TRANSPORT');
+  assert.equal(branch.errorCode, 'session/fork-unavailable');
   assert.equal(branch.childSessionId, null);
   assert.equal(env.state.forkCalls.length, 1);
 
@@ -189,7 +191,7 @@ test('a child created before an attach failure can be adopted without repeating 
   env.state.throwAfterCreate = true;
   await assert.rejects(
     executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
-    { code: 'DSH_BRANCH_FORK_FAILED' },
+    { code: 'DSH_BRANCH_AMBIGUOUS' },
   );
   const ledgerBefore = await readFile(ledgerPath(root));
   const childId = env.state.lastChildId;
@@ -216,15 +218,14 @@ test('a persisted forking state is never blindly retried and can be resolved by 
   env.state.throwAfterCreate = true;
   await assert.rejects(
     executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: (await previewDshBranch(root, { id })).confirmation }),
-    { code: 'DSH_BRANCH_FORK_FAILED' },
+    { code: 'DSH_BRANCH_AMBIGUOUS' },
   );
   const childId = env.state.lastChildId;
   let ledger = await readLedger(root);
   let branch = (await readDshBranches(root, { ledger })).branches[0];
-  const moved = await transitionDshBranch(root, branch.id, {
-    from: 'fork-failed', to: 'forking', patch: { errorCode: null },
-  });
-  assert.equal(moved.updated, true);
+  assert.equal(branch.status, 'forking');
+  await assert.rejects(executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, resume: true,
+    retryId: branch.id }), { code: 'DSH_BRANCH_AMBIGUOUS' });
   const before = env.state.forkCalls.length;
   await assert.rejects(
     executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, resume: true }),
@@ -244,7 +245,7 @@ test('a persisted forking state is never blindly retried and can be resolved by 
 test('branch execution fails closed when the anchored session event no longer matches', async t => {
   const { root, id, sessionId, eventSeq } = await anchored(t);
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
-  env.sessions.get(sessionId).events[0].data.callId = 'different-call';
+  env.sessions.get(sessionId).events.at(-1).data.callId = 'different-call';
   const ledgerBefore = await readFile(ledgerPath(root));
   const fileBefore = await readFile(join(root, '接口.txt'));
   await assert.rejects(
@@ -406,14 +407,114 @@ test('prompt-anchored branches reject changed source text and unrelated child tr
   const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
   const event = text => ({ type: 'user/message', seq: eventSeq,
     data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } });
-  env.sessions.get(sessionId).events = [event('其他要求')];
+  const setPrompt = (sid, text) => { env.sessions.get(sid).events[eventSeq] = event(text); };
+  setPrompt(sessionId, '其他要求');
   const execute = () => executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent, confirmation: view.confirmation });
   await assert.rejects(execute(), { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
   assert.equal((await readLedger(root)).transactions.length, 0);
-  env.sessions.get(sessionId).events = [event('统计订单')];
+  setPrompt(sessionId, '统计订单');
   const result = await execute();
   assert.equal(await validateDshChild(env.ctx, result.branch, result.childSessionId, root), 4);
-  env.sessions.get(result.childSessionId).events = [event('另一段对话')];
+  setPrompt(result.childSessionId, '另一段对话');
   await assert.rejects(validateDshChild(env.ctx, result.branch, result.childSessionId, root),
     { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
+});
+
+test('an unrelated RPC result is never recorded as success, even when the tool event matches', async t => {
+  const { root, id, sessionId, eventSeq } = await anchored(t, { eventSeq: 70 });
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  const { ctx, sessions, agent, workspace } = env;
+  const lookup = ctx.get.bind(ctx);
+  ctx.get = name => name === 'sessionController' ? {
+    async fork(request) {
+      const { sessionId: child } = await lookup(name).fork(request);
+      sessions.get(child).events[1].data = { secret: 'unrelated' };
+      return { sessionId: child };
+    },
+  } : lookup(name);
+  const call = rawInput => handleDshCommand(ctx, () => ({ root }), { rawInput, agent });
+  const { confirmation } = await previewDshBranch(root, { id });
+  const failed = await call('branch ' + id + ' confirm ' + confirmation);
+  assert.equal(failed.kind, 'error');
+  assert.match(failed.text, /adopt/);
+  assert.doesNotMatch(failed.text, /retry|unrelated/);
+  const [pending] = (await readDshBranches(root)).branches;
+  assert.equal(pending.status, 'forking');
+  assert.equal(pending.childSessionId, null);
+  const childSessionId = env.state.lastChildId;
+  const adopt = () => adoptDshBranch(ctx, { root, decisionId: id, agent, childSessionId });
+  await assert.rejects(adopt(), { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
+  sessions.get(childSessionId).events[1].data = {};
+  sessions.get(sessionId).events.at(-1).data.callId = 'changed';
+  await assert.rejects(adopt(), { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
+  sessions.get(sessionId).events.at(-1).data.callId = CALL_ID;
+  sessions.get(childSessionId).inheritedEventCount++;
+  await assert.rejects(adopt(), { code: 'DSH_ANCHOR_EVENT_MISMATCH' });
+  sessions.get(childSessionId).inheritedEventCount--;
+  workspace.sessionIds.pop();
+  ctx.get = name => name === 'workspaceRegistry'
+    ? { list: () => [workspace, { id: 'other', sessionIds: [childSessionId] }] } : lookup(name);
+  await assert.rejects(adopt(), { code: 'DSH_ANCHOR_SESSION_MISMATCH' });
+  ctx.get = lookup;
+  const before = await readFile(ledgerPath(root));
+  const journal = JSON.parse(await readFile(dshBranchPath(root)));
+  journal.branches[0].transactionId = 'tx_unrelated';
+  await writeFile(dshBranchPath(root), JSON.stringify(journal));
+  await assert.rejects(adopt(), { code: 'DSH_BRANCH_STATE_CONFLICT' });
+  assert.equal(workspace.sessionIds.length, 1);
+  journal.branches[0].transactionId = pending.transactionId;
+  await writeFile(dshBranchPath(root), JSON.stringify(journal));
+  const again = await adopt();
+  assert.equal(again.childSessionId, childSessionId);
+  assert.deepEqual(await readFile(ledgerPath(root)), before);
+  assert.equal(env.state.forkCalls.length, 1);
+});
+
+test('a resumed workbench verifies owner, source, fork and journal version before explicit adoption', async t => {
+  const { registerWorkbench } = await import('../src/hosts/dsh/workbench.js');
+  const { root, id, sessionId, eventSeq } = await anchored(t);
+  const env = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  env.state.throwAfterCreate = true;
+  await assert.rejects(executeDshBranch(env.ctx, { root, decisionId: id, agent: env.agent,
+    confirmation: (await previewDshBranch(root, { id })).confirmation }), { code: 'DSH_BRANCH_AMBIGUOUS' });
+  const before = await readFile(ledgerPath(root));
+  const [pending] = (await readDshBranches(root)).branches;
+  const restarted = environment({ root, sourceSessionId: sessionId, sourceEventSeq: eventSeq });
+  for (const [sid, value] of env.sessions) restarted.sessions.set(sid, structuredClone(value));
+  let handler;
+  const ctx = restarted.ctx;
+  ctx.agents = { get: sid => ({ session: { id: sid, header: { cwd: root } } }) };
+  ctx.connection = { rpc: { handle(_, fn) { handler = fn; } } };
+  registerWorkbench(ctx, { projectForAgent: () => ({ root }) });
+  const rpc = (method, payload, kind = 'owner') => handler(method, payload, undefined, { principal: { kind } });
+  const payload = async sid => {
+    const { value } = await rpc('snapshot', { sessionId: sid });
+    const node = value.decisions.find(d => d.id === pending.forkDecisionId);
+    assert.equal(node.branch.inSource, sid === sessionId);
+    assert.equal(node.branch.action, 'adopt');
+    return { expectedRevision: value.revision, scopeId: value.scopeId, snapshotKey: value.snapshotKey,
+      sessionId: sid, decisionId: node.id, branchId: node.branch.id, updatedAt: node.branch.updatedAt,
+      childSessionId: env.state.lastChildId, action: 'adopt' };
+  };
+  const request = await payload(sessionId);
+  const act = (patch, kind) => rpc('recover-branch', { ...request, ...patch }, kind);
+  assert.equal((await act({}, 'guest')).ok, false);
+  assert.equal((await act(await payload('other'))).ok, false);
+  // After a host restart only the persisted session is available.
+  ctx.agents = new Map();
+  assert.equal((await rpc('snapshot', { sessionId: 'missing' })).value.initialized, false);
+  restarted.workspace.path = join(root, 'missing-workspace');
+  assert.equal((await rpc('snapshot', { sessionId })).value.initialized, false);
+  assert.equal((await act()).ok, false);
+  restarted.workspace.path = root;
+  assert.deepEqual(await payload(sessionId), request);
+  for (const change of [{ branchId: 'other' }, { decisionId: id }, { updatedAt: null }, { action: 'retry',
+    confirmation: 'no-child' }, { action: 'resume' }, { childSessionId: sessionId }]) {
+    assert.equal((await act(change)).ok, false);
+  }
+  assert.equal((await act()).ok, true);
+  assert.equal((await act()).ok, false);
+  assert.equal(restarted.state.forkCalls.length, 0);
+  assert.deepEqual(restarted.workspace.sessionIds, [sessionId, env.state.lastChildId]);
+  assert.deepEqual(await readFile(ledgerPath(root)), before);
 });

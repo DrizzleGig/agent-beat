@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { fail } from '../core/errors.js';
 import { reviewRevert } from '../core/rollback.js';
-import { sameImage } from '../core/timeline.js';
+import { fileEffect } from '../core/work.js';
 import { quote } from './review.js';
 
 const origins = { policy: '自动采用', human: '人工决定', legacy: '历史记录' };
@@ -44,6 +44,11 @@ export function renderTree({ revision, path, nodes }) {
   return lines.join('\n');
 }
 
+export function effectText(file) {
+  const labels = { remove: '删除本次新建文件', unchanged: '保留', permissions: '仅恢复文件权限', restore: '恢复原始字节' };
+  return labels[fileEffect(file)];
+}
+
 function describe(image) {
   return image.existed ? `${image.size} 字节 ${image.hash.slice(0, 12)}` : '不存在';
 }
@@ -51,13 +56,14 @@ function describe(image) {
 export function renderPlan(root, plan) {
   const lines = [
     `回退预览 · ${quote(root)} · ${plan.projectId} · 版本 ${plan.revision}`,
+    plan.impact.summary,
     '按以下顺序撤回，原选择和回执保留在历史中。',
   ];
   for (const d of plan.decisions) {
     lines.push(`  ${d.id} ${quote(d.title)} · ${origins[d.resolvedBy]} ${quote(d.choice)}`);
   }
   for (const f of plan.files) {
-    const action = !f.to.existed ? '删除本次新建文件' : sameImage(f.from, f.to) ? '保留' : '恢复原始字节';
+    const action = effectText(f);
     lines.push(`  ${action} ${quote(f.path)}  ${describe(f.from)} → ${describe(f.to)}`);
   }
   for (const f of plan.facts) {

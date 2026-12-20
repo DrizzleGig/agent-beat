@@ -394,7 +394,7 @@ export function branchStamp(planHash, anchor) {
     anchor.tool, anchor.callId, anchor.artifactId ?? null, ...(anchor.promptHash ? [anchor.promptHash] : [])])).digest('hex');
 }
 
-function anchorForPreview(data, decisionId, artifact) {
+export function anchorForPreview(data, decisionId, artifact) {
   const candidates = data.anchors.filter(anchor => anchor.decisionId === decisionId);
   if (!candidates.length) {
     const creation = creationAnchorForPreview(data, decisionId);
@@ -443,6 +443,7 @@ export async function previewDshBranch(root, { id } = {}) {
   }
   const branch = {
     forkDecisionId: plan.forkId,
+    impact: plan.impact,
     planHash: plan.planHash,
     decisions: plan.decisions,
     files: plan.files,

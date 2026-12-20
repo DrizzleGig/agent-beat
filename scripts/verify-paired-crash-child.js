@@ -17,7 +17,7 @@ function runHostCli(command, args, { cwd, env, timeoutMs = 180000 }) {
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const timer = setTimeout(() => { child.kill(); rejectRun(new Error('crash-trial host CLI timed out')); }, timeoutMs);
     child.on('error', error => { clearTimeout(timer); rejectRun(error); });
-    child.on('exit', status => { clearTimeout(timer); resolveRun({ status, stdout, stderr }); });
+    child.on('close', status => { clearTimeout(timer); resolveRun({ status, stdout, stderr }); });
   });
 }
 
@@ -31,7 +31,7 @@ const result = await executePairedRollbackCli(input.root, {
     // before executePairedRollbackCli gets to parse/mark the result.
     if (process.env.AGENT_BEAT_PAIRED_CRASH_MODE === 'external') {
       process.stdout.write('READY_FOR_EXTERNAL_KILL\n');
-      await new Promise(() => {});
+      await new Promise(() => setInterval(() => {}, 60000));
     }
     process.kill(process.pid, 'SIGKILL');
     await new Promise(() => {});

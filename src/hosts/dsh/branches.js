@@ -4,6 +4,7 @@
 // a process crash so a failed/uncertain fork can be retried or adopted.
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { activeRevert } from '../revert-link.js';
 import { acquireLock } from '../../core/lock.js';
 import { fail } from '../../core/errors.js';
 import { nowIso } from '../../core/ids.js';
@@ -79,6 +80,12 @@ function validateBranch(value, ledger) {
   }
   if (!validTime(value.createdAt) || !validTime(value.updatedAt)) corrupt('时间戳非法');
   if (ledger.schemaVersion !== undefined && value.decisionId === value.forkDecisionId) corrupt('分支决定不能等于原决定');
+  if (value.status === 'forked' ? !value.childSessionId :
+    value.childSessionId !== null || value.childInheritedEventCount !== null) corrupt('子会话与分支状态不匹配');
+  if (value.childInheritedEventCount !== null && value.childInheritedEventCount !== value.parentEventSeq + 1) {
+    corrupt('继承边界不符');
+  }
+  if (value.childSessionId === value.parentSessionId) corrupt('源会话不能作为子会话');
   return { ...value };
 }
 
@@ -91,10 +98,14 @@ function validateFile(data, ledger) {
   if (data.projectId !== ledger.project.id) corrupt('projectId 与当前账本不一致');
   if (!validTime(data.updatedAt)) corrupt('updatedAt 非法');
   if (!Array.isArray(data.branches) || data.branches.length > 10000) corrupt('branches 必须是有限数组');
-  const ids = new Set();
+  const ids = new Set(), children = new Set();
   data.branches = data.branches.map(branch => {
     validateBranch(branch, ledger);
     if (ids.has(branch.id)) corrupt('分支 id 重复');
+    if (branch.childSessionId) {
+      if (children.has(branch.childSessionId)) corrupt('子会话已被另一分支绑定');
+      children.add(branch.childSessionId);
+    }
     ids.add(branch.id);
     return { ...branch };
   });
@@ -205,7 +216,7 @@ export async function transitionDshBranch(root, id, { from, to, patch = {}, expe
   if (typeof id !== 'string' || !id) fail('INVALID_INPUT', 'DSH 分支 id 必填');
   if (!DSH_BRANCH_STATUSES.includes(to)) fail('INVALID_INPUT', 'DSH 分支目标状态非法');
   const allowedPatch = new Set([
-    'transactionId', 'childSessionId', 'childInheritedEventCount', 'errorCode', 'forkDecisionId',
+    'transactionId', 'childSessionId', 'childInheritedEventCount', 'errorCode',
   ]);
   if (!isPlainObject(patch) || Object.keys(patch).some(key => !allowedPatch.has(key))) {
     fail('INVALID_INPUT', 'DSH 分支状态补丁字段非法');
@@ -224,6 +235,13 @@ export async function transitionDshBranch(root, id, { from, to, patch = {}, expe
     }
     const now = nowIso();
     const next = validateBranch({ ...current, ...patch, status: to, updatedAt: now }, ledger);
+    if (['rolled-back', 'forking', 'forked'].includes(to) &&
+        (!next.transactionId || !activeRevert(ledger, next))) {
+      fail('DSH_BRANCH_STATE_CONFLICT', '分叉与当前改选事务不匹配');
+    }
+    if (next.childSessionId && data.branches.some(b => b.id !== id && b.childSessionId === next.childSessionId)) {
+      fail('DSH_BRANCH_EXISTS', '子会话已被另一分支绑定');
+    }
     data.branches[index] = next;
     data.updatedAt = now;
     validateFile(data, ledger);

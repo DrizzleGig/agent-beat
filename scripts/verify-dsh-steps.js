@@ -19,6 +19,7 @@ import { readDshBranches } from '../src/hosts/dsh/branches.js';
 import { assertIsolatedTestHome } from './dsh-test-home.js';
 import { sse, textEvents, toolEvents } from './dsh-messages.js';
 import { answer } from './fixture.js';
+import { multiStepTrial } from './multi-step-trial.js';
 import { enableSteps, final, first, original, path, scenePlan } from './step-fixture.js';
 
 const home = process.env.DSH_TEST_HOME;
@@ -35,7 +36,7 @@ const operationId = 'scene';
 const trace = [];
 const run = promisify(execFile);
 
-async function host(root, content, { stop, denied } = {}) {
+async function host(root, content, { stop, denied, target = path } = {}) {
   let dispatched = false, handlerError;
   const server = createServer(async (req, res) => {
     try {
@@ -45,7 +46,7 @@ async function host(root, content, { stop, denied } = {}) {
       const body = JSON.parse(Buffer.concat(parts));
       if (!dispatched && body.tools?.some(tool => tool.name === 'write')) {
         dispatched = true;
-        return sse(res, toolEvents('msg_write', 'write', { file_path: path, content }));
+        return sse(res, toolEvents('msg_write', 'write', { file_path: target, content }));
       }
       sse(res, textEvents('msg_done', 'DONE'));
     } catch (error) {
@@ -62,7 +63,7 @@ async function host(root, content, { stop, denied } = {}) {
     };
     for (const key of ['DSH_PROFILE', 'DSH_PROFILE_DIR', 'DSH_SESSION_ID']) delete env[key];
     const result = await run(process.env.DSH_NODE_EXECUTABLE, [bin, '--profile', profile, '--json',
-      'Use the write tool to make the approved edit to report.md.'],
+      'Use the write tool to make the approved edit to ' + target + '.'],
     { cwd: root, env, windowsHide: true, timeout: 90000, maxBuffer: 4 * 1024 * 1024 }).catch(error => {
       if (stop && error.code === 86) return error;
       throw error;
@@ -152,7 +153,7 @@ async function revert({ root, id, check, start }, receipts) {
   assert.deepEqual(end.leases, []);
 }
 
-try {
+async function singleFileTrials() {
   await scenario('resume', async input => {
     const { root, file, check, id, revision, phase } = input;
     const pre = await host(root, first, { stop: 'before-write' });
@@ -245,6 +246,20 @@ try {
     assert.equal(end.revision, revision + 1);
     assert.equal(end.index, index.index);
   });
+}
+
+try {
+  if (process.argv.includes('--multi')) {
+    const root = await mkdtemp(join(tmpdir(), 'agent-beat-dsh-steps-'));
+    try {
+      await multiStepTrial(root, 'dsh', async ({ target, content, denied, stop }) => {
+        const pid = await host(root, content, { target, denied, stop });
+        return { tool: 'write', target, denied, stop, pid };
+      }, trace);
+    } finally {
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    }
+  } else await singleFileTrials();
   console.log(JSON.stringify({ ok: true, entry, mockModel: true, trace }, null, 2));
 } catch (error) {
   console.error(JSON.stringify({ ok: false, entry, trace }, null, 2));

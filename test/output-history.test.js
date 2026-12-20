@@ -4,7 +4,7 @@ import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { setup, choose, op, answer } from '../scripts/fixture.js';
+import { setup, choose, op, answer, pair } from '../scripts/fixture.js';
 import { compareBranch } from '../src/core/compare.js';
 import { compileContext, previewRevert, readLedger } from '../src/core/index.js';
 import { reviewRevert } from '../src/core/rollback.js';
@@ -74,17 +74,40 @@ test('history links follow continuous versions, distinguish drift, and disappear
   }
   const [a, b, c] = (await compileContext(root)).outputs;
   assert.equal(a.verified, false);
+  assert.equal(a.problem, 'ARTIFACT_DRIFT');
+  assert.deepEqual(a.reviewPaths, []);
   assert.equal(a.locations, undefined);
   assert.deepEqual(a.history, [{ path, nextDecisionId: ids[1], latestDecisionId: ids[2], current: true,
-    locations: [{ entity: 'api', key: 'version', startLine: 2, endLine: 2 }] }]);
+    locations: [{ entity: 'api', key: 'version', startLine: 2, endLine: 2,
+      mapping: { status: 'changed', reason: '原行已修改或移除' }, trace: '旧版第 2 行 → 原行已修改或移除' }] }]);
   assert.equal(b.history[0].nextDecisionId, ids[2]);
   assert.equal(c.history, undefined);
   await writeFile(join(root, path), 'author edits');
-  assert.equal((await compileContext(root)).outputs[0].history[0].current, false);
+  const [drift] = (await compileContext(root)).outputs;
+  assert.equal(drift.history[0].current, false);
+  assert.deepEqual(drift.reviewPaths, [path]);
   await assert.rejects(previewRevert(root, { id: ids[0] }), { code: 'ARTIFACT_DRIFT' });
   await writeFile(join(root, path), 'intro\nv4\n');
   await reviewRevert(root, { id: ids[1] }, () => true);
   const [restored] = (await compileContext(root)).outputs;
   assert.equal(restored.history, undefined);
+  assert.equal(restored.reviewPaths, undefined);
   assert.equal(restored.verified, true);
+});
+
+test('a continuous successor cannot account for unrelated changes to another file in the group', async t => {
+  const { root, id } = await pair(t);
+  const next = await choose(root, { from: 2, to: 3 });
+  await write(root, next, 'v3');
+  const old = async () => (await compileContext(root)).outputs.find(item => item.decisionId === id);
+  assert.deepEqual((await old()).reviewPaths, []);
+  await writeFile(join(root, 'new.md'), 'external');
+  const mixed = await old();
+  assert.deepEqual(mixed.history.map(link => [link.path, link.current]), [[path, true]]);
+  assert.deepEqual(mixed.reviewPaths, ['new.md']);
+  assert.equal(mixed.verified, false);
+  assert.equal(mixed.problem, 'ARTIFACT_DRIFT');
+  await assert.rejects(previewRevert(root, { id }), { code: 'ARTIFACT_DRIFT' });
+  await writeFile(join(root, path), 'external too');
+  assert.deepEqual((await old()).reviewPaths.sort(), [path, 'new.md'].sort());
 });

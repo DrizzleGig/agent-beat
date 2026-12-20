@@ -2,9 +2,48 @@
 
 **Keep control of choices that change the outcome.** Review the question, alternatives, recommendation, evidence and actual result. Follow a file or a fact back to the responsible decision, choose differently and continue on a new branch.
 
-[0.10.0 分步执行与结果对照](docs/execution-and-results.md) · [0.9.0 按行追溯与决策发现](docs/v0.9-development.md) · [写入检查与产物核验](docs/write-review.md) · [0.7.0 决策树交互与截图](docs/phase-11-workbench.md) · [中文使用与实现说明](docs/phase-10-decision-review.md) · [开源项目调研](docs/open-source-research.md) · [Development plan](docs/development-plan.md)
+[1.0.0 版本说明与升级指南](docs/v1.0.0.md) · [分步执行与结果对照](docs/execution-and-results.md) · [0.9.0 按行追溯与决策发现](docs/v0.9-development.md) · [写入检查与产物核验](docs/write-review.md) · [0.7.0 决策树交互与截图](docs/phase-11-workbench.md) · [中文使用与实现说明](docs/phase-10-decision-review.md) · [开源项目调研](docs/open-source-research.md) · [Development plan](docs/development-plan.md)
 
-## What's new in 0.10.0
+## Upgrading to 1.0.0
+
+Use Node.js 20 or later. Stop the old writers and back up the project, including Git state and `.agent-beat`. Update the CLI, MCP server, hooks, panel and DSH bundle together. For a local build, install the tarball into an isolated directory. Once published, install with `npm install -g agent-beat@1.0.0`.
+
+All five executables accept `--version --json` to identify their loaded entry and manifest. Check the actual commands used by each host. Restart existing processes and verify the MCP handshake, panel startup message and DSH `/agent-beat help`.
+
+| Project | What to do |
+| --- | --- |
+| v1–v3 | Preview `agent-beat migrate --json` and review any gaps before upgrading to v4. |
+| v4 | Keep v4 for ordinary writes. Preview `agent-beat migrate --steps --json` for single-file steps on v5. |
+| v5 | Continue single-file steps with existing receipts. Version 0.9.0 cannot use v5. |
+| v4 or v5 with cross-file steps | Review `agent-beat migrate --multi-steps --json` before opting into v6. This affects the entire project. |
+
+Apply only the reviewed migration with the same target flags and `--apply --expected-revision <revision> --expected-hash <hash>`. File rollback preserves the schema. For an early development v4 ledger with steps, stop old writers and run `agent-beat doctor` on a copy first. See [upgrade and recovery](docs/v1.0.0.md).
+
+## Find the next action
+
+Open **未完成** in the panel or DSH workbench to jump to a decision, file or obligation. Search for `report.md:3`, press ↓ to enter the tree and use ← or → to fold or expand a branch. Save your draft before leaving the page.
+
+Run `agent-beat compile --json` or call `beat_compile`. Check `work.latestId` for the latest active decision and `work.items[0]` for the next task. A conflict takes priority over recording a completed step. Before changing a choice, review `impact` in the `revert --fork` preview or `beat_revert`. Each affected file counts once. See the [interaction guide and verification steps](docs/execution-and-results.md#interaction).
+
+## Resume a changed choice
+
+After a file revert, reopen the **source session** in DSH and select the new decision. If the fork reply was lost, find the existing child in the workspace and use **核验并认领子会话**. Agent Beat checks the inherited events through the selected anchor. It leaves the original conversation intact. Review the new choice and the draft before sending.
+
+Claude Code, Codex CLI and OpenCode CLI adapters can copy the latest session only. Run `agent-beat paired --id <rollback-id>` for recovery guidance. When no native fork is available, copy the local brief with `agent-beat resume --id <fork-id>`. See [conversation recovery, host requirements and verification](docs/execution-and-results.md#conversation-recovery).
+
+## Compare complete routes
+
+Run `agent-beat compare --id <fork-id> --route` or open **对照整条路线** in the DSH workbench or local panel. This read-only view compares the original results just before the fork with the latest dependent results on the new route. It includes files added by later decisions. An archived fork stops at its last active revision. Unrelated decisions stay out. Omit `--route` to compare just the two fork points.
+
+The view identifies the last writer on each side and shows which files used a one-sided reference. Original line numbers link to current lines only when the text stays unique and ordered through the shared baseline and every intervening snapshot. The comparison can reveal file text. MCP receives position metadata for active output history only. See the [route guide and reproducible example](docs/execution-and-results.md#route-comparison).
+
+## Cross-file ordered edits
+
+One choice can update an existing report, then its outline, then the report again. Each step replaces one uniquely located field in one file. The gate checks every file in the group before allowing the next edit. Run `agent-beat compile --json` to see the target for each field and any conflicting paths. After an interruption, `awaiting-record` means the bytes are already present. Register them once and refresh progress.
+
+This feature requires a project-wide v6 upgrade. Stop old writers and preview `agent-beat migrate --multi-steps --json`. **Published 0.10.0 and earlier versions cannot read or write v6.** File rollback keeps v6. See the [cross-file walkthrough](docs/execution-and-results.md#cross-file-steps) for the upgrade, recovery and verification procedure. Ordinary projects stay on v4 and single-file steps still work on v5.
+
+## Review recorded results
 
 Resume an interrupted single-file edit with `agent-beat compile --json`. When progress shows `awaiting-record`, check the file and record the existing change with the original operation ID. You can seal an incomplete result and revert to the original snapshot.
 
@@ -13,12 +52,6 @@ Compare the registered outputs of a fork and its parent in the DSH workbench, th
 Search the DSH tree for `report.md:3` to find the decisions behind changes on that line. Open **结果与依据** to see which selected fields changed and which still contain the original text. Refresh after editing a file. The local panel and `beat_compile` also report field locations when the current file matches the recorded version.
 
 Automatic mode compares edits within a file to catch unplanned choices such as a change in audience or a change to a SQL comparison. Detection depends on the edits each host forwards. See the [examples and measured gaps](docs/v0.9-development.md).
-
-## Upgrading to 0.10.0
-
-Install with `npm install -g agent-beat@0.10.0`. Stop older writers and update the CLI, MCP server, hooks, panel and DSH bundle together. Ordinary v4 projects need no migration. For v1–v3, review `agent-beat migrate --json` and use `agent-beat migrate --apply --expected-revision <revision> --expected-hash <hash>` to upgrade to v4.
-
-**Ordered edits require v5.** Review `agent-beat migrate --steps --json` in the project. To accept, run `agent-beat migrate --steps --apply --expected-revision <revision> --expected-hash <hash>` using the preview values. The upgrade archives the original ledger. Version 0.9.0 reports `LEDGER_CORRUPT` for the unsupported v5 format. Reverting files keeps the ledger on v5. If a pre-release v4 ledger has inconsistent step receipts, preserve the project and run the new read-only `agent-beat doctor` on a copy.
 
 DSH and Codex reject `Add File` on an existing target in every mode. Delete and move remain unsupported even with prepared snapshots. DSH, Claude Code and Codex compare supported edits against the prepared file. Submit the whole option together unless you explicitly started an ordered edit with `prepare-steps`. Open **结果与依据** in the DSH tree to see mismatches, failed checks and file changes.
 
@@ -119,7 +152,7 @@ Committed decisions offer an impact preview in the browser: the "预览回退" a
 
 Applying is a separate **controlled revert** action (`POST /api/revert-apply`). After preview, the user must enter the exact phrase `revert <id>` (the browser asks through a prompt). The request must match the session, the previewed `planHash` and `expectedRevision`, and the phrase; an optional fork preview creates a new pending decision after restoring the files. Core records `local-panel` as the confirming channel in the revert transaction. The same operation can still be performed in an independent terminal.
 
-The v4 ledger distinguishes confirmation sources. A DSH choice is recorded as `dsh-client`. A sidebar revert uses `dsh-workbench` and a slash-command revert uses `dsh-command`. These channels cannot issue grants.
+Ledgers from v4 onward distinguish confirmation sources. A DSH choice is recorded as `dsh-client`. A sidebar revert uses `dsh-workbench` and a slash-command revert uses `dsh-command`. These channels cannot issue grants.
 
 The page also shows a sanitized **recent timeline** built from the ledger audit log (latest 80 entries): action, local time, decision id and decision title. Actor identity, request/operation receipts, project-root paths and ledger/snapshot hashes are omitted; clicking a decision entry selects that node. The timeline itself remains read-only.
 
@@ -133,7 +166,7 @@ In a separate DSH test profile, add this checkout as a plugin bundle. It registe
 
 DSH uses the session working directory to discover `.agent-beat/ledger.json`. Local `write`, `edit` and `apply_patch` are checked before dispatch. A pending choice or a decision to keep the current result stops related writes. An eligible human or delegated choice requires a baseline for its first execution. DSH prepares and records the exact target group. Partial groups, destructive moves/deletes and non-local execution hosts are refused. The last guard checks the request, directory, project, ledger version and file state. A race remains between this check and the host write. In `every`, forwarded shell, workflow and desktop-control calls (`cua_run_code`, `cua`) and recognizable unsupported write requests are denied. Set `blockUncoveredWrites: true` to apply this protection in other modes too. External processes remain outside this boundary. See [host configuration](docs/phase-3-dsh-session-anchors.md).
 
-A DSH anchor can reference a proposal, first presentation, recorded file write or a verified user prompt preceding an explicitly captured text choice. `agent-beat dsh-branch --id <id> --json` is a read-only CLI preview. Within the source session, run `/agent-beat preview <id>` and use the exact `/agent-beat branch <id> confirm <digest>` shown. It binds the plan to the inclusive event boundary. The core revert and DSH fork commit separately. If the core already committed, `/agent-beat branch <id> resume` can continue a pending fork. Inspect the child list before adoption or retry. See the [recovery guide](docs/phase-10-decision-review.md).
+A DSH anchor can reference a proposal, first presentation, recorded file write or a verified user prompt preceding an explicitly captured text choice. `agent-beat dsh-branch --id <id> --json` is a read-only CLI preview. Within the source session, run `/agent-beat preview <id>` and use the exact `/agent-beat branch <id> confirm <digest>` shown. It binds the plan to the inclusive event boundary. The core revert and DSH fork commit separately. Use `/agent-beat branch <id> resume` only if the file change committed and the host call has yet to start. An uncertain result requires [explicit adoption](docs/execution-and-results.md#conversation-recovery).
 
 The [DSH MCP configuration](examples/dsh-mcp.patch.yml) remains optional. For real Web UI checks use the isolated probes listed below. These use a local mock Messages API and browser automation. Live-model coverage and manual Desktop acceptance remain open.
 
@@ -142,6 +175,8 @@ The [DSH MCP configuration](examples/dsh-mcp.patch.yml) remains optional. For re
 Native conversation rollback in production is currently only executable for **DSH** (`sessionController.fork` at a validated public prompt or tool event). Phase 4E adds isolated real CLI **fork-latest** adapters and paired e2e for **Claude Code**, **Codex CLI** and **OpenCode** (mock model; CLI surface only). For Gemini CLI, Antigravity, Kiro, Cline, Roo Code, Cursor, Windsurf, GitHub Copilot, Continue, Aider and 豆包 the repository has a documented capability matrix and a host-neutral **simulation** contract; this is not a claim that those hosts are integrated or real-world tested. The contract has four modes: `fork-at-anchor` (new branch from a boundary, original preserved), `rewind-at-anchor` (in-place truncation, possibly with file changes), `fork-latest` (copy current session only, not rollback) and `continue-brief` (universal new-conversation fallback). See [the host conversation-rollback matrix](docs/host-conversation-rollback-matrix.md), [conversation-rollback.js](src/hosts/conversation-rollback.js) and its eight contract tests. [Phase 4B](docs/host-paired-rollback.md) adds `planPairedRollback` (real core `previewRevert` + host conversation route) and `executePairedRollbackSimulation` (real core file transaction first, then a simulated host conversation step, with confirmation gate and post-file failure state). Phase 4C adds a persistent `.agent-beat/host/paired-rollback.json` journal and `resumePairedRollbackSimulation` for the crash window after files commit: a `prepared` record is reconciled from the ledger's committed revert transaction, then only the conversation step is retried; completed records are idempotent. Surface gating (`getConversationSurfaceSupport`) keeps UI-only capabilities out of CLI/headless routes; unknown surfaces fail closed and the chosen surface is carried into paired previews and journal resumes. Phase 4E adds optional version gates (`hostVersion`, Kiro IDE ≥1.4.215 for fork-at-anchor) and a read-only local CLI probe (`node scripts/conversation-host-probes.js`, `--version`/`--help` only). The probe is evidence only; it does not sign in, call a model, or mutate a plan by itself. A matching probe object can be passed as `hostProbe` to the conversation/paired plan (explicit `hostVersion` wins; host/surface mismatches fail closed), and the resolved `hostVersion` is persisted in the paired journal. The same implementation is exported from the package as `agent-beat/conversation-probes` (`parseClaudeCliObservations`, `parseCodexCliObservations`, `parseOpenCodeCliObservations`, `parseGeminiCliObservations`, and `probeLocalConversationHosts`); `node scripts/conversation-host-probes.js` remains a thin CLI wrapper for the repository checkout. It also accepts `OPENCODE_BIN`: OpenCode CLI 1.19.6 `run --help` exposes `--fork`, `--session` and `--format json`; its real CLI paired e2e against a local mock chat-completions server (`npm run verify:opencode-paired`) subsequently confirmed fork-latest, so its profile now declares both rewind-at-anchor and fork-latest (CLI surface). `GEMINI_BIN` (the CLI bundle entry, run through Node) probes Gemini CLI 0.73.0: `--resume`/`--session-file`/`--session-id`/`--list-sessions` are present, no `--fork`/`--rewind` flag; its interactive `/rewind` remains unverified. Full Phase 4E evidence and limits: [phase-4e-report.md](docs/phase-4e-report.md). Phase 5 child-session evidence, external termination and lock acceptance: [phase-5-report.md](docs/phase-5-report.md).
 
 ## Claude Code and Codex host status
+
+The source repository includes [ordered edit trials](docs/execution-and-results.md) for Claude Code 2.1.327 and Codex CLI 0.179.0-alpha.5.1. Both real CLIs used isolated projects and local mock model endpoints. Each trial checked 11 file hook calls, restarted between writes, recorded each step through a separate agent-beat CLI process and tested local file rollback. The trials leave conversation history alone.
 
 Claude Code **2.1.327** was exercised with its real CLI against a local mock Anthropic endpoint and an isolated temporary HOME/config. The trial discovered all ten `mcp__agentbeat__beat_*` tools, completed a real `beat_status` MCP call, loaded [the Skill](skills/agent-beat/SKILL.md) through Claude Code's `Skill` tool, denied a pending `Write` with a PreToolUse hook, and auto-prepared/recorded a single-target write through paired PreToolUse/PostToolUse hooks. It used a dummy key, not a real Claude account or model; `npm run verify:claude-host` runs the MCP, Skill, gate and auto-record checks when `CLAUDE_BIN` points to the native executable. `npm run verify:claude-conversation` separately runs the real CLI `--resume <id> --fork-session` fork-latest trial against a local mock endpoint and checks the original session file remains intact while the fork carries both turns; it does not cover VS Code/rewind or a real model. `npm run verify:codex-conversation` similarly creates a real Codex CLI session then runs `codex exec fork <thread>` against a local mock Responses API; it checks the new thread and inherited first turn, and reads the fork session's `forked_from_id` link (the fork file deliberately starts at an ordinal rather than copying earlier entries). Both verification scripts now share the pure builders/parsers in [cli-fork-adapters.js](src/hosts/cli-fork-adapters.js); the module never spawns a process or logs in. `executePairedRollbackCli` wires those builders/parsers into the paired journal/adopt flow. The paired journal now has a `conversation-pending` state and `adoptPairedRollbackConversation(root, id, {childSessionId})`: after an ambiguous host step, resume refuses to rerun the side effect and only an explicit child id can complete the record (same-child idempotent; child == source rejected). `executePairedRollbackCli` (package export `./paired-rollback-cli`) wires the verified Claude Code/Codex CLI/OpenCode CLI fork-latest builders into that paired flow: real core file revert → conversation-pending → local CLI process → completed or pending-with-code for explicit adopt. Its unit orchestration tests inject process output. `npm run verify:claude-paired` / `npm run verify:codex-paired` / `npm run verify:opencode-paired` exercise the full flow with the real CLI against a local mock endpoint and a real agent-beat fixture (isolated HOME/config, CODEX_HOME, or HOME/XDG; no real account/model); they check the journal completed with the parsed child id, the source session file is unchanged, the fork links to the source, and the fixture file was reverted. Each script also runs a second scenario where the real CLI fork succeeds but the runner reports a lost result: the journal must stay `conversation-pending`, then the captured real child id is adopted to `completed` without changing the ledger revision. All three paired scripts additionally start a separate Node child process that runs the paired CLI step and kills itself with SIGKILL after the real fork output is captured; the parent reads the pending journal, adopts the real child id, and verifies the ledger/source stayed intact. Each script also has a fourth fixture in which the parent kills the child by PID after the real fork output is captured, then adopts the captured child id using host-specific file/export evidence while checking that the ledger and source session stayed unchanged.
 
@@ -287,8 +322,8 @@ node $beat revert --id d-0001 --fork
 | `decide --id … --option …` or `--custom … [--changes …]` | Record a suggestion only. `--changes` alone supplements custom text |
 | `auto --kind … --paths … --entity … --key …` or `auto --off` | Interactively delegate future choices, or revoke a grant |
 | `history --entity … --key …` | Look up every known value and the decision behind it |
-| `artifact --id … --operation … --phase …` | Use `prepare` for a group or `prepare-steps` for ordered edits on v5. Use `record` after each write, `abort` before edits or `seal` for a registered partial result |
-| `compare --id …` | Compare saved file results for a fork and its parent |
+| `artifact --id … --operation … --phase …` | Use `prepare` for a group or `prepare-steps` for ordered edits on v5 or v6. Use `record` after each write, `abort` before edits or `seal` for a registered partial result |
+| `compare --id … [--route]` | Compare a fork with its parent. Add `--route` to include dependent decisions on each side, with per-file sources and current line mapping |
 | `verify --id …` | Recheck inputs, registered output bytes and optional assertions |
 | `tree [--path …] [--html]` | Trace choices from an output or print an offline HTML snapshot to stdout |
 | `revert --id … [--fork] [--apply]` | Preview or interactively restore the affected route |
@@ -299,7 +334,7 @@ node $beat revert --id d-0001 --fork
 | `recover` | Reconcile a pending local revert while holding the writer lock |
 | `gate --tool … --path …` or `--paths …` | Check the entire declared operation, including both ends of a move |
 | `doctor` | Check ledger integrity, backup and lock |
-| `migrate [--steps]` | Preview a standard upgrade or opt into v5 for ordered edits. See [upgrade and recovery](docs/execution-and-results.md) |
+| `migrate [--steps]` or `migrate --multi-steps` | Preview a standard upgrade, v5 for single-file steps or v6 for cross-file steps. See [upgrade and recovery](docs/execution-and-results.md) |
 | `help` | Print usage and examples |
 
 Use `--json` for structured output and `--root <dir>` to start project discovery at a specific location. `--scope` defaults to `default` where supported. Pass `--expected-revision N` on writes to reject stale views. On `REVISION_CONFLICT`, reopen the current card before answering. Human confirmation always checks the displayed revision, request, expiry and content, even when no version flag was supplied.
@@ -339,12 +374,19 @@ npm run verify:dsh-path-safety # optional real DSH home-prefix and workingDirect
 npm run verify:dsh-patch-parser # optional differential check against installed DSH fs-patch parser
 npm run verify:dsh-web-branch # DSH Web command preview and confirmed fork
 npm run verify:dsh-workbench # sidebar fork, custom choice and child file output
+npm run verify:dsh-workbench -- --lost-response # explicit adoption after a lost fork reply
+npm run verify:dsh-workbench -- --restart # restart the isolated DSH server before adoption
 npm run verify:dsh-discussion # public text suggestion and prompt-based branch
 npm run verify:dsh-strict-shell # optional real DSH pwsh refusal under the blockUncoveredWrites profile
 npm run git-metadata:check # read-only HEAD/config/index check
 npm run git-metadata:snapshot # save a recovery snapshot under .git/agent-beat-guard/
 npm run git-metadata:repair # restore missing metadata (never edits worktree files)
 npm run verify:claude-host  # optional Claude Code CLI MCP+Skill+hook/auto-record trial with a mock Anthropic endpoint; needs CLAUDE_BIN
+npm run verify:claude-steps # ordered Write/Edit and manual registration with CLAUDE_BIN
+npm run verify:codex-steps  # ordered apply_patch and manual registration with CODEX_BIN
+npm run verify:dsh-steps -- --multi    # isolated DSH profile, two files and three controlled exits
+npm run verify:claude-steps -- --multi # report, outline, report using Write and Edit
+npm run verify:codex-steps -- --multi  # same sequence using apply_patch
 npm run verify:claude-conversation # optional real Claude CLI --resume --fork-session trial with a mock endpoint; needs CLAUDE_BIN
 npm run verify:codex-conversation  # optional real Codex CLI exec fork trial against a local mock Responses API; needs CODEX_BIN
 npm run verify:claude-paired      # optional real Claude CLI paired/journal end-to-end with a mock endpoint; needs CLAUDE_BIN

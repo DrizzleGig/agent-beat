@@ -21,7 +21,7 @@ jobs:
         node: [20, 24]
     steps:
       - uses: actions/checkout@v4
-        # Cross-version tests extract the pinned v0.9.0 writer without a network install.
+        # Cross-version tests extract the pinned v0.9.0 and v0.10.0 writers.
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4

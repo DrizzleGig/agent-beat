@@ -3,11 +3,12 @@
 // exercises the digest-bound slash command. --workbench covers file rollback,
 // a custom choice, a reviewed child draft and a newly recorded output.
 // --discussion covers text detection, prompt anchoring and continuation.
+// --lost-response hides the fork reply. --restart also stops and restarts DSH before adoption.
 // Browser actions are automated. --capture writes only the test workbench.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,8 @@ import { setParticipationMode } from '../src/core/decision-points.js';
 import { reviewDecision } from '../src/core/requests.js';
 import { previewDshBranch, readDshAnchors } from '../src/hosts/dsh/anchors.js';
 import { readDshBranches } from '../src/hosts/dsh/branches.js';
+import { choose } from './fixture.js';
+import { saveOutput } from './route-fixture.js';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const discussion = process.argv.includes('--discussion');
@@ -105,7 +108,9 @@ const finalEvents = [
   messageDelta('end_turn'), messageStop,
 ];
 
-const workbench = discussion || process.argv.includes('--workbench');
+const restart = process.argv.includes('--restart');
+const lostResponse = restart || process.argv.includes('--lost-response');
+const workbench = discussion || lostResponse || process.argv.includes('--workbench');
 const checks = {
   prerequisites: false,
   profileCreated: false,
@@ -127,6 +132,7 @@ const checks = {
   handlerCompleted: true,
 };
 let testHome;
+let testBundle;
 let workspace;
 let mockServer;
 let web;
@@ -200,9 +206,25 @@ try {
     bin, '--profile', profile, '--from-default-profile', 'web', '--dump-config',
   ], { env: childEnv, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
   if (created.status !== 0) throw new Error(`failed to create web test profile: ${redact(created.stderr).slice(-400)}`);
+  let bundle = REPO;
+  if (lostResponse) {
+    // Interrupt only the disposable plugin after the real host has returned.
+    // There is no fault injection flag in the installed product.
+    // Resolve the same installed runtime dependencies as the original plugin.
+    testBundle = await mkdtemp(join(REPO, 'node_modules', '.agent-beat-web-probe-'));
+    bundle = testBundle;
+    for (const name of ['package.json', 'dsh', 'src', 'icon.svg', 'locale', 'skills']) {
+      await cp(join(REPO, name), join(bundle, name), { recursive: true });
+    }
+    const entry = join(bundle, 'src', 'hosts', 'dsh', 'branch-action.js');
+    const source = await readFile(entry, 'utf8');
+    const marker = 'childSessionId = value?.sessionId;';
+    if (!source.includes(marker)) throw new Error('Missing reply capture point');
+    await writeFile(entry, source.replace(marker, "throw new Error('test-only lost host response');"));
+  }
   const installed = spawnSync(nodeExe, [
-    bin, 'plugin', '--profile', profile, 'add', REPO,
-  ], { cwd: REPO, env: childEnv, encoding: 'utf8', timeout: 120000 });
+    bin, 'plugin', '--profile', profile, 'add', bundle,
+  ], { cwd: bundle, env: childEnv, encoding: 'utf8', timeout: 120000 });
   if (installed.status !== 0) {
     throw new Error(`failed to install agent-beat bundle: ${redact(installed.stderr || installed.stdout).slice(-500)}`);
   }
@@ -293,45 +315,47 @@ try {
   });
   const mockPort = mockServer.address().port;
 
-  const webOut = [];
-  const webErr = [];
-  let webServerStopped = false;
-  const webUrl = await new Promise((resolveUrl, rejectUrl) => {
-    let settled = false;
-    const finish = (value, error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) rejectUrl(error);
-      else resolveUrl(value);
-    };
-    const timer = setTimeout(() => finish(null, new Error('DSH web server did not print a URL')), 45000);
-    web = spawn(nodeExe, [
-      bin, '--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', '0',
-    ], {
-      cwd: workspace,
-      env: {
-        ...childEnv,
-        DEEPSEEK_API_KEY: 'agent-beat-test-key',
-        DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
+  function startWeb(port = '0') {
+    const webOut = [], webErr = [];
+    return new Promise((resolveUrl, rejectUrl) => {
+      let settled = false;
+      const finish = (value, error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) rejectUrl(error);
+        else resolveUrl(value);
+      };
+      const timer = setTimeout(() => {
+        stderrTail = webErr.join('');
+        finish(null, new Error('DSH web server did not print a URL within 120 seconds'));
+      }, 120000);
+      web = spawn(nodeExe, [
+        bin, '--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', port,
+      ], {
+        cwd: workspace,
+        env: {
+          ...childEnv,
+          DEEPSEEK_API_KEY: 'agent-beat-test-key',
+          DEEPSEEK_BASE_URL: `http://127.0.0.1:${mockPort}`,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      web.stdout.setEncoding('utf8').on('data', chunk => {
+        webOut.push(chunk);
+        const match = webOut.join('').match(/dsh web:\s*(http:\/\/127\.0\.0\.1:\d+\/\S+)/);
+        if (match) finish(match[1]);
+      });
+      web.stderr.setEncoding('utf8').on('data', chunk => { webErr.push(chunk); });
+      web.on('error', error => finish(null, error));
+      web.on('exit', code => {
+        stderrTail = webErr.join('');
+        finish(null, new Error(`DSH web server exited ${code}: ${redact(stderrTail).slice(-400)}`));
+      });
     });
-    web.stdout.setEncoding('utf8').on('data', chunk => {
-      webOut.push(chunk);
-      const match = webOut.join('').match(/dsh web:\s*(http:\/\/127\.0\.0\.1:\d+\/\S+)/);
-      if (match) finish(match[1]);
-    });
-    web.stderr.setEncoding('utf8').on('data', chunk => { webErr.push(chunk); });
-    web.on('error', error => finish(null, error));
-    web.on('exit', code => {
-      webServerStopped = true;
-      stderrTail = webErr.join('');
-      finish(null, new Error(`DSH web server exited ${code}: ${redact(stderrTail).slice(-400)}`));
-    });
-  });
-  void webServerStopped;
+  }
+  const webUrl = await startWeb();
 
   chromeProfile = await mkdtemp(join(tmpdir(), 'agent-beat-dsh-web-branch-chrome-'));
   chrome = spawn(browser, [
@@ -340,7 +364,7 @@ try {
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   let chromeLog = '';
   const devtools = await new Promise((resolveDevtools, rejectDevtools) => {
-    const timer = setTimeout(() => rejectDevtools(new Error('Chrome DevTools timeout')), 20000);
+    const timer = setTimeout(() => rejectDevtools(new Error('Chrome DevTools timeout')), 60000);
     chrome.stderr.on('data', chunk => {
       chromeLog += chunk.toString();
       const match = chromeLog.match(/DevTools listening on (ws:\/\/\S+)/);
@@ -369,6 +393,12 @@ try {
   });
   let nextId = 1;
   const pending = new Map();
+  const disconnected = () => {
+    for (const request of pending.values()) request.reject(new Error('Isolated browser disconnected'));
+    pending.clear();
+  };
+  socket.onclose = disconnected;
+  socket.onerror = disconnected;
   socket.onmessage = event => {
     const message = JSON.parse(event.data);
     if (!message.id || !pending.has(message.id)) return;
@@ -379,7 +409,15 @@ try {
   };
   const send = (method, params = {}) => new Promise((resolveSend, rejectSend) => {
     const id = nextId++;
-    pending.set(id, { resolve: resolveSend, reject: rejectSend });
+    if (socket.readyState !== WebSocket.OPEN) return rejectSend(new Error('Isolated browser is closed'));
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      rejectSend(new Error('DevTools did not acknowledge ' + method));
+    }, 30000);
+    pending.set(id, {
+      resolve: result => { clearTimeout(timer); resolveSend(result); },
+      reject: error => { clearTimeout(timer); rejectSend(error); },
+    });
     socket.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
@@ -416,31 +454,35 @@ try {
     width: 1600, height: 864, deviceScaleFactor: 1, mobile: false,
   });
 
-  let initialText = '';
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    const state = await evaluate(`JSON.stringify({
-      text: document.body?.innerText ?? null,
-      editable: Boolean(document.querySelector('[contenteditable="true"]')),
-      continueButton: [...document.querySelectorAll('button')].some(button => button.innerText.trim() === '继续'),
-    })`);
-    const parsed = state ? JSON.parse(state) : null;
-    if (!parsed) { await delay(150); continue; }
-    initialText = parsed.text ?? '';
-    if (parsed.continueButton) {
-      await evaluate(`(() => {
-        const button = [...document.querySelectorAll('button')].find(item => item.innerText.trim() === '继续');
-        if (button) button.click();
-        return true;
-      })()`);
-      await delay(300);
-      continue;
+  async function openWorkspace() {
+    let initialText = '';
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const state = await evaluate(`JSON.stringify({
+        text: document.body?.innerText ?? null,
+        editable: Boolean(document.querySelector('[contenteditable="true"]')),
+        continueButton: [...document.querySelectorAll('button')].some(button => button.innerText.trim() === '继续'),
+      })`);
+      const parsed = state ? JSON.parse(state) : null;
+      if (!parsed) { await delay(150); continue; }
+      initialText = parsed.text ?? '';
+      if (parsed.continueButton) {
+        await evaluate(`(() => {
+          const button = [...document.querySelectorAll('button')].find(item => item.innerText.trim() === '继续');
+          if (button) button.click();
+          return true;
+        })()`);
+        await delay(300);
+        continue;
+      }
+      if (initialText.includes('添加 API Key') || initialText.includes('登录 DeepSeek 账号')) {
+        throw new Error('DSH web UI requires a provider credential (test env key was not used)');
+      }
+      if (parsed.editable && initialText.includes(WORKSPACE_TITLE)) break;
+      await delay(150);
     }
-    if (initialText.includes('添加 API Key') || initialText.includes('登录 DeepSeek 账号')) {
-      throw new Error('DSH web UI requires a provider credential (test env key was not used)');
-    }
-    if (parsed.editable && initialText.includes(WORKSPACE_TITLE)) break;
-    await delay(150);
+    return initialText;
   }
+  const initialText = await openWorkspace();
   pageText = initialText;
   checks.webUiRendered = Boolean(initialText) && initialText.includes(WORKSPACE_TITLE);
   checks.modelReady = !initialText.includes('请选择模型') && !initialText.includes('添加 API Key');
@@ -514,7 +556,9 @@ try {
       return { x, y, width, height, scale: 1 };
     })()`);
     const shot = await send('Page.captureScreenshot', { format: 'png', clip });
-    await writeFile(join(REPO, 'docs', 'phase-11-' + stage + '.png'), Buffer.from(shot.data, 'base64'));
+    const destination = process.env.AGENT_BEAT_UI_CAPTURE_DIR;
+    await writeFile(destination ? join(destination, 'dsh-' + stage + '.png') :
+      join(REPO, 'docs', 'phase-11-' + stage + '.png'), Buffer.from(shot.data, 'base64'));
   }
   async function click(label) {
     for (let attempt = 0; attempt < 30; attempt++) {
@@ -598,6 +642,8 @@ try {
     await click('查看改选影响');
     await waitForUI('branch preview', `document.querySelector('.ab-workbench')?.innerText.includes('将撤回 1 个决定')`);
     checks.previewShown = (await readText()).includes('将撤回 1 个决定');
+    checks.impactCost = await evaluate(`document.querySelector('.ab-detail')?.innerText.includes(
+      ${JSON.stringify(discussion ? '文件无变化' : '恢复 1 个文件')}) && document.activeElement?.classList.contains('ab-question')`);
     await input('输入 revert ' + decisionId + ' 确认', 'revert ' + decisionId);
     if (capture && !discussion) await captureWorkbench('impact');
     await click('确认回退并分叉对话');
@@ -618,7 +664,9 @@ try {
 
   let ledger = null;
   let branch = null;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  let recoveredId = null;
+  let beforeAdopt;
+  for (let attempt = 0; attempt < 240; attempt += 1) {
     try {
       ledger = await readLedger(workspace);
       const journal = await readDshBranches(workspace, { ledger });
@@ -627,7 +675,55 @@ try {
     } catch {
       // The command runs asynchronously after the UI submission; poll the result.
     }
+    if (lostResponse && !recoveredId && branch?.errorCode === 'UNCONFIRMED') {
+      checks.pendingAfterLoss = branch.status === 'forking' && branch.childSessionId === null;
+      const stored = await readFile(join(testHome, 'storages', 'workspace.json'), 'utf8')
+        .then(JSON.parse).catch(() => null);
+      const ids = stored?.tables?.workspaces?.[workspaceId]?.sessionIds ?? [];
+      recoveredId = ids.find(id => id !== anchor.sessionId);
+      if (!recoveredId) { await delay(150); continue; }
+      checks.singleChild = ids.length === 2 && ids.includes(anchor.sessionId);
+      beforeAdopt = ledger.integrity.ledgerHash;
+      const field = `Boolean(document.querySelector('[aria-label="子会话编号"]'))`;
+      await waitForUI('recovery', field);
+      if (restart) {
+        // Only the subprocess started by this test is stopped. Keep the
+        // profile and browser origin but reload the client from the new DSH.
+        const previous = web;
+        await send('Page.navigate', { url: 'about:blank' });
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('DSH did not stop')), 15000);
+          previous.once('exit', () => { clearTimeout(timer); resolve(); });
+          if (!previous.kill()) { clearTimeout(timer); reject(new Error('Cannot stop test DSH')); }
+        });
+        const restartedUrl = await startWeb(new URL(webUrl).port);
+        checks.newHostProcess = web.pid !== previous.pid && (previous.exitCode !== null || previous.signalCode !== null);
+        await send('Page.navigate', { url: restartedUrl });
+        await delay(500);
+        pageText = await openWorkspace();
+        if (!await evaluate("Boolean(document.querySelector('.ab-workbench'))")) {
+          if (await evaluate("Boolean(document.querySelector('[aria-label=\"打开右侧边栏\"]'))")) await click('打开右侧边栏');
+          await click('Agent Beat 决策树');
+        }
+        await waitForUI('recovery after host restart', field);
+        const resumed = (await readDshBranches(workspace)).branches.find(b => b.id === branch.id);
+        checks.pendingAfterRestart = resumed?.status === 'forking' && resumed.childSessionId === null &&
+          resumed.parentSessionId === anchor.sessionId && resumed.transactionId === branch.transactionId;
+      } else {
+        await click('刷新');
+        await waitForUI('recovery after refresh', field);
+      }
+      checks.recoveryFirst = await evaluate("document.querySelector('.ab-work .ab-next')?.innerText.includes('核对子会话并认领')") === true;
+      checks.noRetry = !(await readText()).includes('仅重试分叉');
+      await input('子会话编号', recoveredId);
+      await click('核验并认领子会话');
+    }
     await delay(150);
+  }
+  if (lostResponse) {
+    checks.adoptedChild = Boolean(recoveredId && branch?.childSessionId === recoveredId);
+    checks.adoptReadOnly = ledger?.integrity.ledgerHash === beforeAdopt && ledger?.transactions.length === 1;
+    checks.inheritedBoundary = branch?.childInheritedEventCount === anchor.eventSeq + 1;
   }
   checks.handlerCompleted = handlerError === null;
   if (!ledger) ledger = await readLedger(workspace);
@@ -646,8 +742,9 @@ try {
     for (let attempt = 0; attempt < 80; attempt += 1) {
       try {
         const stored = JSON.parse(await readFile(join(testHome, 'storages', 'workspace.json'), 'utf8'));
-        checks.childInWorkspace = Object.values(stored.tables?.workspaces ?? {})
-          .some(item => Array.isArray(item.sessionIds) && item.sessionIds.includes(branch.childSessionId));
+        const members = stored.tables?.workspaces?.[workspaceId]?.sessionIds ?? [];
+        checks.childInWorkspace = members.includes(anchor.sessionId) && members.includes(branch.childSessionId);
+        if (lostResponse && checks.childInWorkspace) checks.singleChild &&= members.length === 2;
       } catch {
         checks.childInWorkspace = false;
       }
@@ -665,19 +762,30 @@ try {
     // Exercise the real client in a narrow sidebar without changing the DSH profile.
     const width = await evaluate(`document.querySelector('.ab-workbench').style.width`);
     await evaluate(`document.querySelector('.ab-workbench').style.width = '360px'`);
+    checks.workNext = await evaluate(`document.querySelector('.ab-work .ab-next')?.innerText.includes('确认改选方案')`);
     await click('展开决策路线');
+    await evaluate("document.querySelector('.ab-search input').focus()");
+    for (const key of ['ArrowDown', 'Home', 'End']) {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key });
+      await delay(100);
+    }
+    checks.keyboardRoute = await evaluate(`document.activeElement?.classList.contains('ab-node') &&
+      document.activeElement.getAttribute('aria-pressed') === 'true' &&
+      document.activeElement.title.startsWith('${transaction.forkId} ·')`);
     await click('收起分支 ' + decisionId);
     checks.collapsed = await evaluate(`document.querySelectorAll('.ab-tree-scroll .ab-node').length === 1`);
     await click('历史');
     await click('交给你决定，前往 ' + original.title);
     await waitForUI('unsaved choice editor', `document.querySelector('[aria-label="自定义原文"]')?.getClientRects().length > 0`);
+    checks.jumpFocus = await evaluate("document.activeElement?.classList.contains('ab-detail')");
     checks.inputPreserved = await evaluate(`document.querySelector('[aria-label="自定义原文"]').value === ${JSON.stringify(answer)}
       && document.querySelector('[aria-label="目标值"]').value === ${JSON.stringify(discussion ? '按用户' : '3')}`);
     checks.narrowNavigation = await evaluate(`(() => {
       const root = document.querySelector('.ab-workbench');
       return root.querySelector('.ab-mobile.ab-route-toggle').getAttribute('aria-expanded') === 'false' &&
         root.querySelectorAll('.ab-tree-scroll .ab-node').length === 2 &&
-        [...root.querySelectorAll('.ab-panel,.ab-detail,.ab-top,.ab-route,.ab-pick')].every(el => el.scrollWidth <= el.clientWidth + 1);
+        [...root.querySelectorAll('.ab-panel,.ab-detail,.ab-top,.ab-route,.ab-pick,.ab-work')].every(el => el.scrollWidth <= el.clientWidth + 1);
     })()`);
     await click('保存自定义草稿');
     await click('核对草稿');
@@ -729,6 +837,49 @@ try {
         const cells = document.querySelectorAll('.ab-pair code');
         return cells[0].textContent.includes('v2') && cells[1].textContent.includes('v3');
       })()`);
+      // Only the fixture appends this dependent output, after the child
+      // session has written and registered the actual replacement.
+      const appendix = 'chapters-' + 'review-'.repeat(11) + 'route-appendix.md';
+      const extra = await choose(workspace, { paths: [appendix], key: 'appendix', dependsOn: [fork.id] });
+      await saveOutput(workspace, extra, { [appendix]: 'v2\n' });
+      const prior = await readLedger(workspace);
+      await click('刷新');
+      await click('对照整条路线');
+      await waitForUI('route comparison', "document.querySelector('.ab-workbench')?.innerText.includes('整条路线的登记结果')");
+      const compared = await evaluate("document.querySelector('.ab-workbench')?.innerText");
+      checks.dependentOutput = compared.includes('改选路线　' + fork.id + ' → ' + extra) &&
+        compared.includes('route-appendix.md') && compared.includes('相对参照新增文件');
+      checks.compareFocus = await evaluate(`document.activeElement?.dataset.comparison === 'true'`);
+      // Give only this test sidebar a dark parent, the same theme signal
+      // used by Web and Desktop. No host theme preference is changed.
+      const style = await evaluate(`(() => {
+        const root = document.querySelector('.ab-workbench');
+        const before = [root.style.width, root.parentElement.style.backgroundColor];
+        root.style.width = '340px';
+        root.parentElement.style.backgroundColor = 'rgb(20, 26, 24)';
+        return before;
+      })()`);
+      await waitForUI('dark theme', "document.querySelector('.ab-workbench')?.hasAttribute('data-dark')");
+      checks.darkLongPath = await evaluate(`(() => {
+        const root = document.querySelector('.ab-workbench');
+        const cells = [...root.querySelectorAll('.ab-pair code')];
+        return root.innerText.includes(${JSON.stringify(appendix)}) && getComputedStyle(root).colorScheme === 'dark' &&
+          cells.length >= 2 && cells[0].getBoundingClientRect().bottom <= cells[1].getBoundingClientRect().top &&
+          getComputedStyle(cells[0]).backgroundColor !== getComputedStyle(cells[1]).backgroundColor &&
+          [...root.querySelectorAll('.ab-panel,.ab-detail,.ab-work,.ab-box,.ab-pair,code')].every(el => el.scrollWidth <= el.clientWidth + 1);
+      })()`);
+      if (capture && process.env.AGENT_BEAT_UI_CAPTURE_DIR) {
+        await evaluate("document.querySelector('.ab-pair')?.closest('.ab-box')?.scrollIntoView({block:'start'})");
+        await captureWorkbench('dark-route');
+      }
+      await evaluate(`(() => {
+        const root = document.querySelector('.ab-workbench');
+        [root.style.width, root.parentElement.style.backgroundColor] = ${JSON.stringify(style)};
+      })()`);
+      await click('对照两次登记结果');
+      await waitForUI('direct output only', "document.querySelector('.ab-workbench')?.innerText.includes('两次登记的文件结果')");
+      checks.directOutputOnly = (await evaluate("document.querySelectorAll('.ab-pair code').length")) === 2;
+      checks.comparisonReadOnly = (await readLedger(workspace)).revision === prior.revision;
     }
   }
   pageText = await readText().catch(() => pageText);
@@ -768,5 +919,6 @@ try {
     await delay(300);
   }
   if (mockServer) await new Promise(resolveClose => mockServer.close(resolveClose));
+  if (testBundle) await rm(testBundle, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   if (testHome) await rm(testHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }

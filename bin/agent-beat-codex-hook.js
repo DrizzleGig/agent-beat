@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SAFE_MESSAGES } from '../src/core/messages.js';
+import { reportVersion } from '../src/version.js';
 import { codexPreToolUse, reasonText, safeCode } from '../src/hosts/codex.js';
 
 function deny(reason) {
@@ -36,7 +37,7 @@ for (let index = 0; index < args.length; index += 1) {
   }
 }
 if (!root || !scopeId) {
-  usage();
+  if (!reportVersion(args, import.meta.url)) usage();
 } else {
   try {
     const event = JSON.parse(readFileSync(0, 'utf8'));

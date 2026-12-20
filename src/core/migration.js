@@ -1,11 +1,15 @@
 // Only agent-beat ledgers. No discovery or loading of other products.
 import { fail } from './errors.js';
 import { newAuditId, nowIso } from './ids.js';
-import { migrationTarget, OPEN_DECISION_STATUSES, recommendedOptionId, SCHEMA_VERSION, STEPS_SCHEMA_VERSION } from './schema.js';
+import {
+  migrationTarget, MULTI_STEPS_SCHEMA_VERSION, OPEN_DECISION_STATUSES, recommendedOptionId, SCHEMA_VERSION, STEPS_SCHEMA_VERSION,
+} from './schema.js';
 
-export function describeMigration(data, steps = false) {
-  if (typeof steps !== 'boolean') fail('INVALID_INPUT', 'steps 必须是布尔值');
-  const to = migrationTarget(data, steps);
+export function describeMigration(data, steps = false, multiSteps = false) {
+  if (typeof steps !== 'boolean' || typeof multiSteps !== 'boolean' || (steps && multiSteps)) {
+    fail('INVALID_INPUT', 'steps 和 multiSteps 必须是布尔值，且只能开启一个升级目标');
+  }
+  const to = migrationTarget(data, steps, multiSteps);
   const conflicts = [];
   const gaps = [];
   const open = new Set();
@@ -47,11 +51,14 @@ export function describeMigration(data, steps = false) {
     ...(to === STEPS_SCHEMA_VERSION && data.schemaVersion !== to ? {
       warning: '升级后 0.9.0 无法读写此项目，结束分步或回退文件也不会降级。请先停用旧版 CLI、MCP、面板和宿主插件。',
     } : {}),
+    ...(to === MULTI_STEPS_SCHEMA_VERSION && data.schemaVersion !== to ? {
+      warning: '跨文件分步升级影响整个项目。0.10.0 及更早版本无法读写 v6，回退文件不会降级。请先停用旧版 CLI、MCP、面板和宿主插件。',
+    } : {}),
   };
 }
 
-export function upgradeLedger(draft, expectedHash, steps) {
-  const preview = describeMigration(draft, steps);
+export function upgradeLedger(draft, expectedHash, steps, multiSteps) {
+  const preview = describeMigration(draft, steps, multiSteps);
   if (!preview.needed) fail('ALREADY_MIGRATED', '账本已经是当前版本');
   if (preview.hash !== expectedHash) fail('REVISION_CONFLICT', '账本与升级预览不符，请重新预览');
   if (preview.conflicts.length) fail('MIGRATION_BLOCKED', '存在需要处理的旧记录', preview.conflicts);

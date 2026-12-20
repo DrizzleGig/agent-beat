@@ -33,6 +33,7 @@ if (!OPENCODE_BIN) {
 
 function runOpenCode(command, args, { cwd, env }) {
   return new Promise((resolveRun, rejectRun) => {
+    if (!args.includes('--standalone')) args = [...args, '--standalone'];
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
@@ -40,7 +41,7 @@ function runOpenCode(command, args, { cwd, env }) {
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const timer = setTimeout(() => { child.kill(); rejectRun(new Error('OpenCode paired trial timed out')); }, 180000);
     child.on('error', error => { clearTimeout(timer); rejectRun(error); });
-    child.on('exit', (code, signal) => { clearTimeout(timer); resolveRun({ code, signal, stdout, stderr }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolveRun({ code, signal, stdout, stderr }); });
   });
 }
 function parseExport(stdout) {
@@ -132,7 +133,7 @@ async function main() {
     let sourceSessionId = null;
     try { sourceSessionId = parseOpenCodeCliForkOutput(first.stdout).childSessionId; } catch {}
     const beforeExportRun = sourceSessionId
-      ? await runOpenCode(OPENCODE_BIN, ['export', sourceSessionId], { cwd: root, env }) : null;
+      ? await runOpenCode(OPENCODE_BIN, ['session', 'export', sourceSessionId], { cwd: root, env }) : null;
     const sourceBefore = beforeExportRun?.code === 0 ? parseExport(beforeExportRun.stdout) : null;
     const beforeFlags = exportFlags(sourceBefore);
     const ledgerBefore = await readLedger(root);
@@ -142,22 +143,17 @@ async function main() {
       host: 'opencode', decisionId: id,
       session: {
         id: sourceSessionId, host: 'opencode', cwd: root,
-        messages: [
-          { id: 'm1', role: 'user', text: FIRST_TOKEN },
-          { id: 'm2', role: 'assistant', text: 'OPENCODE_PAIRED_FIRST_ACK' },
-          { id: 'm3', role: 'user', text: SECOND_TOKEN },
-        ],
       },
-      atMessageId: 'm3', prompt: SECOND_TOKEN, executable: OPENCODE_BIN, cwd: root,
+      atMessageId: 'latest', prompt: SECOND_TOKEN, executable: OPENCODE_BIN, cwd: root,
       env, model, confirm: async plan => { confirmPlan = plan; return true; },
     });
     const ledgerAfter = await readLedger(root);
     const record = result.rollbackId ? await getPairedRollback(root, result.rollbackId) : null;
     const childSessionId = result.conversation?.childSessionId ?? null;
     const afterSourceRun = sourceSessionId
-      ? await runOpenCode(OPENCODE_BIN, ['export', sourceSessionId], { cwd: root, env }) : null;
+      ? await runOpenCode(OPENCODE_BIN, ['session', 'export', sourceSessionId], { cwd: root, env }) : null;
     const afterChildRun = childSessionId
-      ? await runOpenCode(OPENCODE_BIN, ['export', childSessionId], { cwd: root, env }) : null;
+      ? await runOpenCode(OPENCODE_BIN, ['session', 'export', childSessionId], { cwd: root, env }) : null;
     const sourceAfter = afterSourceRun?.code === 0 ? parseExport(afterSourceRun.stdout) : null;
     const childExport = afterChildRun?.code === 0 ? parseExport(afterChildRun.stdout) : null;
     const sourceAfterFlags = exportFlags(sourceAfter);
@@ -174,6 +170,7 @@ async function main() {
       sourceExportBefore: sourceBefore !== null && beforeFlags.hasFirst && !beforeFlags.hasSecond,
       confirmationSawForkLatest: confirmPlan?.conversation?.mode === 'fork-latest',
       pairedResultOk: result.ok === true,
+      evidenceBound: result.conversation?.evidenceVerified === true && record?.cliBoundary?.length === 64,
       pairedApplied: result.applied === true && result.fileApplied === true,
       completedJournal: result.journalStatus === 'completed' && record?.status === 'completed',
       childIdParsed: typeof childSessionId === 'string' && childSessionId !== sourceSessionId,
@@ -197,14 +194,9 @@ async function main() {
     try { sourceSessionId2 = parseOpenCodeCliForkOutput(first2.stdout).childSessionId; } catch {}
     let captured = null;
     const lostResult = await executePairedRollbackCli(secondPair.root, {
-      host: 'opencode', decisionId: secondPair.id, atMessageId: 'm3',
+      host: 'opencode', decisionId: secondPair.id, atMessageId: 'latest',
       session: {
         id: sourceSessionId2, host: 'opencode', cwd: secondPair.root,
-        messages: [
-          { id: 'm1', role: 'user', text: FIRST_TOKEN },
-          { id: 'm2', role: 'assistant', text: 'OPENCODE_PAIRED_FIRST_ACK' },
-          { id: 'm3', role: 'user', text: SECOND_TOKEN },
-        ],
       },
       prompt: SECOND_TOKEN, executable: OPENCODE_BIN, cwd: secondPair.root, env, model,
       confirm: async () => true,
@@ -223,7 +215,7 @@ async function main() {
     if (adoptedChildKnown && lostResult.rollbackId) {
       try {
         adopted = await adoptPairedRollbackConversation(secondPair.root, lostResult.rollbackId, {
-          childSessionId: adoptedChild,
+          childSessionId: adoptedChild, env, executable: OPENCODE_BIN,
         });
       } catch {}
     }
@@ -256,14 +248,9 @@ async function main() {
     await writeFile(crashInputPath, JSON.stringify({
       root: thirdPair.root, capturedFile: crashCapturedPath,
       options: {
-        host: 'opencode', decisionId: thirdPair.id, atMessageId: 'm3',
+        host: 'opencode', decisionId: thirdPair.id, atMessageId: 'latest',
         session: {
           id: sourceSessionId3, host: 'opencode', cwd: thirdPair.root,
-          messages: [
-            { id: 'm1', role: 'user', text: FIRST_TOKEN },
-            { id: 'm2', role: 'assistant', text: 'OPENCODE_PAIRED_FIRST_ACK' },
-            { id: 'm3', role: 'user', text: SECOND_TOKEN },
-          ],
         },
         prompt: SECOND_TOKEN, executable: OPENCODE_BIN, cwd: thirdPair.root, env, model,
       },
@@ -291,7 +278,7 @@ async function main() {
     if (crashChildKnown && crashPending) {
       try {
         crashAdopted = await adoptPairedRollbackConversation(thirdPair.root, crashPending.id, {
-          childSessionId: crashChild,
+          childSessionId: crashChild, env, executable: OPENCODE_BIN,
         });
       } catch {}
     }
@@ -320,21 +307,16 @@ async function main() {
     let sourceSessionId4 = null;
     try { sourceSessionId4 = parseOpenCodeCliForkOutput(first4.stdout).childSessionId; } catch {}
     const sourceExportBefore4 = sourceSessionId4
-      ? await runOpenCode(OPENCODE_BIN, ['export', sourceSessionId4], { cwd: fourthPair.root, env }) : null;
+      ? await runOpenCode(OPENCODE_BIN, ['session', 'export', sourceSessionId4], { cwd: fourthPair.root, env }) : null;
     const sourceBefore4 = sourceExportBefore4?.code === 0 ? parseExport(sourceExportBefore4.stdout) : null;
     const externalInputPath = join(base, 'opencode-external-input.json');
     const externalCapturedPath = join(base, 'opencode-external-output.json');
     await writeFile(externalInputPath, JSON.stringify({
       root: fourthPair.root, capturedFile: externalCapturedPath,
       options: {
-        host: 'opencode', decisionId: fourthPair.id, atMessageId: 'm3',
+        host: 'opencode', decisionId: fourthPair.id, atMessageId: 'latest',
         session: {
           id: sourceSessionId4, host: 'opencode', cwd: fourthPair.root,
-          messages: [
-            { id: 'm1', role: 'user', text: FIRST_TOKEN },
-            { id: 'm2', role: 'assistant', text: 'OPENCODE_PAIRED_FIRST_ACK' },
-            { id: 'm3', role: 'user', text: SECOND_TOKEN },
-          ],
         },
         prompt: SECOND_TOKEN, executable: OPENCODE_BIN, cwd: fourthPair.root, env, model,
       },
@@ -386,7 +368,7 @@ async function main() {
     const externalChildKnown = typeof externalChildId === 'string' && externalChildId !== sourceSessionId4;
     let externalExport = null;
     if (externalChildKnown) {
-      const exportRun = await runOpenCode(OPENCODE_BIN, ['export', externalChildId], { cwd: fourthPair.root, env });
+      const exportRun = await runOpenCode(OPENCODE_BIN, ['session', 'export', externalChildId], { cwd: fourthPair.root, env });
       if (exportRun.code === 0) {
         try { externalExport = parseExport(exportRun.stdout); } catch {}
       }
@@ -402,13 +384,13 @@ async function main() {
     if (externalChildKnown && externalPending) {
       try {
         externalAdopted = await adoptPairedRollbackConversation(fourthPair.root, externalPending.id, {
-          childSessionId: externalChildId,
+          childSessionId: externalChildId, env, executable: OPENCODE_BIN,
         });
       } catch {}
     }
     const externalRevisionAfterAdopt = (await readLedger(fourthPair.root)).revision;
     const externalSourceAfterRun = sourceSessionId4
-      ? await runOpenCode(OPENCODE_BIN, ['export', sourceSessionId4], { cwd: fourthPair.root, env }) : null;
+      ? await runOpenCode(OPENCODE_BIN, ['session', 'export', sourceSessionId4], { cwd: fourthPair.root, env }) : null;
     const externalSourceAfter = externalSourceAfterRun?.code === 0
       ? parseExport(externalSourceAfterRun.stdout) : null;
     const externalAlready = externalPending
@@ -448,7 +430,7 @@ async function main() {
       externalKill: { sourceSessionId: sourceSessionId4, childSessionId: externalChildId,
         rollbackId: externalPending?.id ?? null, exit: externalExit, stderrTail: externalErr.slice(-400),
         beforeAdoptStatus: externalPending?.status ?? null, afterAdoptStatus: externalAdopted?.status ?? null },
-      note: 'real OpenCode CLI 1.19.6 + local mock chat-completions; paired success, lost-result adopt, separate-process crash/restart adopt, and parent-killed external termination adopt; fork-latest only',
+      note: 'OpenCode CLI with standalone session export and local mock chat completions. Covers fork-latest, lost replies, execution process crashes and external termination.',
     }, null, 2));
     if (!ok) process.exitCode = 1;
   } finally {

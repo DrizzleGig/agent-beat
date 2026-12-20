@@ -270,6 +270,129 @@ test('a folded or filtered fork stays reachable, preserving input but never an o
   assert.equal((await readLedger(root)).revision, model.revision);
 });
 
+test('workbench shows the next step target, a pending receipt and an external change in a different file', async t => {
+  const { answer, op } = await import('../scripts/fixture.js');
+  const { enableSteps, first, multiPlan, original, outline, path, setting } = await import('../scripts/step-fixture.js');
+  const root = await setup(t);
+  await enableSteps(root, { multiSteps: true });
+  await writeFile(join(root, path), original);
+  await writeFile(join(root, outline), setting);
+  const { decision: { id } } = await planDecision(root, multiPlan);
+  await answer(root, id);
+  await op(root, id, 'prepare-steps');
+  await writeFile(join(root, path), first);
+  const call = host(new Map([['A', session('A', root)]]));
+  const client = await loadClient(call);
+  const details = async () => {
+    let ui;
+    await act(async () => { ui = Renderer.create(client('A')); });
+    try {
+      const button = label => ui.root.findAllByType('button').find(b => b.children.includes(label));
+      for (let i = 0; i < 100 && !button('结果与依据'); i++) await act(async () => { await delay(30); });
+      act(() => button('结果与依据').props.onClick());
+      return JSON.stringify(ui.toJSON());
+    } finally {
+      act(() => ui.unmount());
+    }
+  };
+  assert.match(await details(), /待登记.*scene\.season.*report\.md.*未执行.*scene\.place.*outline\.md/);
+  await op(root, id, 'record');
+  assert.match(await details(), /下一步.*scene\.place.*outline\.md/);
+  await writeFile(join(root, path), first + '作者补充');
+  const content = await details();
+  assert.match(content, /核对外部修改。.*report\.md/);
+  assert.doesNotMatch(content, /作者补充/);
+});
+
+test('workbench line search follows a retained field and drops the hit on conflicting workspace text', async t => {
+  const { choose } = await import('../scripts/fixture.js');
+  const { saveOutput } = await import('../scripts/route-fixture.js');
+  const root = await setup(t);
+  const path = 'report.txt';
+  await writeFile(join(root, path), '开头\nv1\n');
+  const id = await choose(root, { paths: [path] });
+  await saveOutput(root, id, { [path]: '开头\nv2\n' });
+  const later = await choose(root, { paths: [path], key: 'preface' });
+  await saveOutput(root, later, { [path]: '前言\n开头\nv2\n' });
+  const rpc = host(new Map([['A', session('A', root)]]));
+  for (const drift of [false, true]) {
+    if (drift) await writeFile(join(root, path), '作者补充\n前言\n开头\nv2\n');
+    const model = await rpc('snapshot', { sessionId: 'A' });
+    const build = await loadClient(async () => model);
+    let ui;
+    await act(async () => { ui = Renderer.create(build('A')); });
+    try {
+      const search = value => act(() => ui.root.findByProps({ 'aria-label': '搜索问题、选项或编号' }).props.onChange({ target: { value } }));
+      const hit = () => ui.root.findAllByType('button').some(b => b.props.title?.startsWith(id + ' ·'));
+      search('report.txt:2');
+      assert.equal(hit(), false);
+      search('report.txt:3');
+      assert.equal(hit(), !drift);
+      if (!drift) assert.match(JSON.stringify(ui.toJSON()), /旧版第 2 行 → 当前第 3 行/);
+    } finally {
+      act(() => ui.unmount());
+    }
+  }
+});
+
+test('the workbench serves route text on demand only for the bound fork, session and revision', async t => {
+  const { exampleRoutes } = await import('../scripts/route-fixture.js');
+  const root = await setup(t);
+  const { right, appendix, after } = await exampleRoutes(root);
+  const call = host(new Map([['A', session('A', root)], ['B', session('B', root)]]));
+  const snapshot = async () => (await call('snapshot', { sessionId: 'A' })).value;
+  const view = await snapshot();
+  const request = { ...stamp(view), decisionId: right, route: true };
+  assert.doesNotMatch(JSON.stringify(view), /改选终稿|原路线终稿|改选附录/);
+  for (const change of [{ sessionId: 'B' }, { expectedRevision: 0 }, { decisionId: after }, { route: 1 }]) {
+    assert.equal((await call('compare', { ...request, ...change })).ok, false);
+  }
+  const result = await call('compare', request);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value.route.rightIds, [right, after, appendix]);
+  assert.match(JSON.stringify(result), /改选终稿/);
+  assert.doesNotMatch(JSON.stringify(await snapshot()), /改选终稿|原路线终稿|改选附录/);
+  assert.equal((await readLedger(root)).revision, view.revision);
+});
+
+test('workbench renders later registrations and still identifies an externally changed sibling', async t => {
+  const { pair, choose, op } = await import('../scripts/fixture.js');
+  const { root, id } = await pair(t);
+  const next = await choose(root, { from: 2, to: 3 });
+  await op(root, next, 'prepare');
+  await writeFile(join(root, '接口.txt'), 'v3');
+  await op(root, next, 'record');
+  const call = host(new Map([['A', session('A', root)]]));
+  const client = await loadClient(call);
+  const details = async () => {
+    const { value } = await call('snapshot', { sessionId: 'A' });
+    const v = value.decisions.find(d => d.id === id).verification;
+    assert.equal(v.problem, 'ARTIFACT_DRIFT');
+    assert.equal(v.verified, false);
+    let ui;
+    await act(async () => { ui = Renderer.create(client('A')); });
+    try {
+      const button = fn => ui.root.findAllByType('button').find(fn);
+      const node = () => button(b => b.props.title?.startsWith(id + ' ·'));
+      for (let i = 0; i < 100 && !node(); i++) await act(async () => { await delay(30); });
+      act(() => node().props.onClick());
+      act(() => button(b => b.children.includes('查看核验详情')).props.onClick());
+      return JSON.stringify(ui.toJSON());
+    } finally {
+      act(() => ui.unmount());
+    }
+  };
+  const clean = await details();
+  assert.match(clean, /文件已有后续登记/);
+  assert.match(clean, /工作区与最新登记一致/);
+  assert.doesNotMatch(clean, /文件已变化|请先核对后续修改|ARTIFACT_DRIFT/);
+  await writeFile(join(root, 'new.md'), 'external');
+  const mixed = await details();
+  assert.match(mixed, /文件已变化/);
+  assert.match(mixed, /请核对工作区文件　new\.md/);
+  assert.match(mixed, /工作区与最新登记一致/);
+});
+
 test('workbench separates registration, failed assertions, current verification and later drift', async t => {
   const { choose, op } = await import('../scripts/fixture.js');
   const { buildWorkbenchSnapshot } = await import('../src/hosts/dsh/workbench.js');

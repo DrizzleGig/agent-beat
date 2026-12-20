@@ -103,6 +103,14 @@ test('a panel comparison is session-bound, revision-bound, read-only and never i
   assert.equal(result.status, 200);
   assert.match(result.text, /fork-only text/);
   assert.equal(result.json.comparison.files[1].status, 'identical');
+  assert.equal((await compare({}, { route: true })).status, 401);
+  assert.equal((await compare({ Cookie: cookie }, { route: 'true' })).status, 400);
+  assert.equal((await compare({ Cookie: cookie }, { route: true, expectedRevision: revision - 1 })).status, 409);
+  const full = await compare({ Cookie: cookie }, { route: true });
+  assert.equal(full.status, 200);
+  assert.deepEqual(full.json.comparison.route.rightIds, [forkId]);
+  assert.match(full.text, /fork-only text/);
+  assert.doesNotMatch((await state(panel, cookie)).text, /fork-only text/);
   assert.equal((await readLedger(root)).revision, revision);
 });
 
@@ -882,6 +890,8 @@ test('the panel CLI requires an explicit root and prints no protocol-like data o
   assert.equal(help.status, 0);
   assert.equal(help.stdout, '');
   assert.match(help.stderr, /agent-beat-panel --root/);
+  assert.match(help.stderr, /decisions, grants and file reverts after confirmation/);
+  assert.doesNotMatch(help.stderr, /read-only|never writes/i);
   const missing = spawnSync(process.execPath, [PANEL_BIN], { encoding: 'utf8', timeout: 15000 });
   assert.equal(missing.status, 2);
   assert.equal(missing.stdout, '');

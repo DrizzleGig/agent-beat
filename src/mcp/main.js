@@ -1,22 +1,12 @@
 // Stdio MCP entry. The project root must be passed explicitly with --root;
 // this entry never searches parent directories or switches projects.
-import { readFileSync } from 'node:fs';
+import { packageVersion } from '../version.js';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { AgentBeatError, fail } from '../core/errors.js';
 import { consumeRootOption } from '../cli/root-option.js';
 import { SAFE_MESSAGES } from './errors.js';
 import { bindProject } from './project.js';
 import { buildServer, createService } from './service.js';
-
-function packageVersion() {
-  try {
-    const packageFile = new URL('../../package.json', import.meta.url);
-    const parsed = JSON.parse(readFileSync(packageFile, 'utf8'));
-    return typeof parsed.version === 'string' ? parsed.version : '0.0.0';
-  } catch {
-    return '0.0.0';
-  }
-}
 
 export function parseServeArgs(argv) {
   let root;
@@ -63,7 +53,7 @@ export async function main(argv = process.argv.slice(2)) {
       return 0;
     }
     const binding = await bindProject(parsed.root);
-    const service = createService(binding, packageVersion());
+    const service = createService(binding, packageVersion);
     serveStdio(() => buildServer(service), {
       legacy: 'serve',
       onerror(error) {

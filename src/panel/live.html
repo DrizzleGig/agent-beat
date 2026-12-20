@@ -34,6 +34,14 @@
         <p id="note" class="small muted" role="status"></p>
       </div>
     </div>
+    <div class="work-strip" aria-label="当前进度" role="region">
+      <div id="position"></div>
+      <div id="next"></div>
+      <details id="unfinished">
+        <summary>未完成项</summary>
+        <div id="work-list" class="list"></div>
+      </details>
+    </div>
     <section class="write-grid" aria-label="受控写入">
       <details class="box write-box" id="create-box">
         <summary>创建新决定</summary>
@@ -94,6 +102,19 @@
         </div>
       </details>
     </section>
+    <div id="healthbox" class="box health-box" aria-label="健康检查" hidden>
+      <h2>健康检查</h2>
+      <div id="healthchecks" class="list"></div>
+    </div>
+    <div class="layout">
+      <aside>
+        <div class="line"><h2>决策</h2><span id="count" class="small muted"></span></div>
+        <input id="search" type="search" aria-label="搜索决定" placeholder="搜索决定或 文件名:行号" aria-describedby="tree-help">
+        <p class="small muted" id="tree-help">上下移动，左右折叠或展开，回车查看详情。</p>
+        <nav id="routes" class="routes" aria-label="决策路线"></nav>
+      </aside>
+      <article id="detail" tabindex="-1" aria-live="polite" aria-label="决策详情"></article>
+    </div>
     <section class="overview" aria-label="当前范围概要">
       <div class="box"><h2>生效事实</h2><div id="facts" class="list"></div></div>
       <div class="box"><h2>开放待办</h2><div id="obligations" class="list"></div></div>
@@ -103,18 +124,6 @@
     <div class="box timeline-box" aria-label="最近时间线">
       <h2>最近时间线</h2>
       <div id="timeline" class="list"></div>
-    </div>
-    <div id="healthbox" class="box health-box" aria-label="健康检查" hidden>
-      <h2>健康检查</h2>
-      <div id="healthchecks" class="list"></div>
-    </div>
-    <div class="layout">
-      <aside>
-        <div class="line"><h2>决策</h2><span id="count" class="small muted"></span></div>
-        <input id="search" type="search" aria-label="搜索决定" placeholder="搜索问题、选项或编号">
-        <nav id="routes" class="routes" aria-label="决策路线"></nav>
-      </aside>
-      <article id="detail" aria-live="polite" aria-label="决策详情"></article>
     </div>
     <p class="foot">面板可创建决定、保存自定回答与结构化差分、取消提案、确认已有选项或已保存草稿、预览并确认回退，以及授予/撤销限定范围的自动选择。所有写入都需要已认证的本地会话、当前版本和确认短语；面板不运行任意命令，也不是身份证明。</p>
   </div>

@@ -226,6 +226,9 @@ function messageIndex(session, messageId) {
   if (typeof messageId !== 'string' || !messageId) fail('INVALID_INPUT', '需要 atMessageId');
   const index = session.messages.findIndex(message => message?.id === messageId);
   if (index < 0) fail('CONVERSATION_BOUNDARY_NOT_FOUND', '会话中不存在该消息边界');
+  if (session.messages.some((message, i) => i !== index && message?.id === messageId)) {
+    fail('CONVERSATION_BOUNDARY_AMBIGUOUS', '会话中存在多个相同的消息编号');
+  }
   return index;
 }
 

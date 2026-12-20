@@ -14,6 +14,8 @@ import {
   CONVERSATION_ROLLBACK_MODES, simulateConversationRollback,
 } from './conversation-rollback.js';
 import { readPrivateJson, writePrivateJsonAtomic } from './private-json-store.js';
+import { activeRevert, committedRevert } from './revert-link.js';
+import { verifyCliChild } from './session-boundary.js';
 
 export const PAIRED_ROLLBACK_STATUSES = Object.freeze([
   'prepared', 'files-reverted', 'conversation-pending', 'conversation-failed', 'completed', 'failed',
@@ -60,8 +62,14 @@ function validateRecord(value) {
   for (const [key, fallback] of Object.entries(LEGACY_RECORD_DEFAULTS)) {
     if (!Object.hasOwn(record, key)) record[key] = fallback;
   }
-  if (Object.keys(record).some(key => !RECORD_KEYS.includes(key)) ||
+  if (Object.keys(record).some(key => !RECORD_KEYS.includes(key) && key !== 'cliBoundary' && key !== 'simulation') ||
       RECORD_KEYS.some(key => !Object.hasOwn(record, key))) corrupt('record 字段集合非法');
+  if (Object.hasOwn(record, 'cliBoundary') && (!/^[0-9a-f]{64}$/.test(record.cliBoundary) ||
+      typeof record.cliBoundary !== 'string' || record.surface !== 'cli' || record.mode !== 'fork-latest' ||
+      record.strategy !== 'fork-latest')) corrupt('CLI 边界非法');
+  if (Object.hasOwn(record, 'simulation') && (record.simulation !== true || record.cliBoundary)) {
+    corrupt('模拟会话标记非法');
+  }
   text(record.id, 'id', 80);
   text(record.host, 'host', 80);
   text(record.decisionId, 'decisionId', 80);
@@ -97,6 +105,18 @@ function validateJournal(data, ledger) {
   if (data.updatedAt !== null && !validTime(data.updatedAt)) corrupt('updatedAt 非法');
   if (!Array.isArray(data.records) || data.records.length > 10000) corrupt('records 必须是有限数组');
   data.records = data.records.map(validateRecord);
+  const ids = new Set(), children = new Set();
+  for (const record of data.records) {
+    if (ids.has(record.id)) corrupt('重复的配对回退编号');
+    ids.add(record.id);
+    if (!record.cliBoundary) continue;
+    if (record.id !== pairedRollbackId(record)) corrupt('CLI 来源或消息编号已变化');
+    if (record.status === 'completed') {
+      const key = JSON.stringify([record.host, record.childSessionId]);
+      if (!record.childSessionId || record.childSessionId === record.sessionId || children.has(key)) corrupt('子会话非法');
+      children.add(key);
+    }
+  }
   return data;
 }
 
@@ -150,7 +170,7 @@ export async function getPairedRollback(root, id) {
 /** Create the pre-file journal record. The caller must already have a preview. */
 export async function beginPairedRollback(root, {
   host, decisionId, sessionId, atMessageId, surface = null, hostVersion = null,
-  strategy, mode, forkDecisionId, planHash, baseRevision,
+  strategy, mode, forkDecisionId, planHash, baseRevision, cliBoundary, simulation = false,
 } = {}) {
   if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) fail('INVALID_INPUT', 'baseRevision 非法');
   text(host, 'host', 80); text(decisionId, 'decisionId', 80); text(sessionId, 'sessionId', 300);
@@ -177,7 +197,10 @@ export async function beginPairedRollback(root, {
       forkDecisionId, planHash, baseRevision, status: 'prepared', revision: null,
       transactionId: null, errorCode: null, childSessionId: null, adopted: false,
       createdAt: now, updatedAt: now,
+      ...(cliBoundary !== undefined && { cliBoundary }),
+      ...(simulation && { simulation: true }),
     };
+    validateRecord(record);
     journal.records.push(record);
     journal.updatedAt = now;
     await writeJournal(absolute, journal, lock);
@@ -197,6 +220,9 @@ export async function markPairedRollbackFiles(root, id, { revision, transactionI
     const journal = await loadJournal(absolute, ledger);
     const record = journal.records.find(item => item.id === id);
     if (!record) fail('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
+    if (!committedRevert(ledger, { ...record, revision, transactionId })) {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', '找不到匹配的已提交回退事务');
+    }
     if (record.status === 'files-reverted' && record.revision === revision &&
         record.transactionId === transactionId) return record;
     if (record.status !== 'prepared') {
@@ -220,7 +246,7 @@ export async function markPairedRollbackFiles(root, id, { revision, transactionI
  * durable, a crash/unknown result must be reconciled by adopting the child
  * id; resume must not blindly execute the host operation a second time.
  */
-export async function beginPairedRollbackConversation(root, id) {
+export async function beginPairedRollbackConversation(root, id, { expected } = {}) {
   const absolute = resolve(root);
   const lock = await acquireLock(absolute);
   try {
@@ -228,7 +254,12 @@ export async function beginPairedRollbackConversation(root, id) {
     const journal = await loadJournal(absolute, ledger);
     const record = journal.records.find(item => item.id === id);
     if (!record) fail('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
-    if (record.status === 'conversation-pending') return record;
+    if ((expected && (expected.cliBoundary !== record.cliBoundary || expected.sessionId !== record.sessionId ||
+        expected.planHash !== record.planHash || expected.transactionId !== record.transactionId ||
+        expected.status !== record.status || expected.updatedAt !== record.updatedAt)) ||
+        !activeRevert(ledger, record) || !record.transactionId) {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', '改选已失效或文件事务不匹配');
+    }
     if (!['files-reverted', 'conversation-failed'].includes(record.status)) {
       fail('PAIRED_ROLLBACK_STATE_CONFLICT', `当前日志状态 ${record.status} 不能开始对话步骤`);
     }
@@ -245,26 +276,86 @@ export async function beginPairedRollbackConversation(root, id) {
   }
 }
 
-export async function markPairedRollbackConversation(root, id, {
-  ok, errorCode = null, childSessionId = null,
-} = {}) {
+function requiresHostEvidence(record) {
+  return record.mode === 'fork-latest' && record.surface === 'cli' && !record.simulation;
+}
+
+// Derive guidance from the same ledger snapshot used to read the journal.
+// A crash can leave a prepared entry even after the file commit succeeded.
+function recoveryFor(ledger, record) {
+  const tx = committedRevert(ledger, record);
+  const info = { id: record.id, action: 'inspect', brief: null };
+  if (!tx) {
+    const used = ledger.transactions.some(t => t.action === 'revert' &&
+      t.status === 'committed' && t.forkId === record.forkDecisionId);
+    if (!used && ['prepared', 'failed'].includes(record.status)) info.action = 'abandon-uncommitted';
+    return info;
+  }
+  if (!activeRevert(ledger, record)) return { ...info, action: 'inactive' };
+  info.brief = `agent-beat resume --id ${record.forkDecisionId}`;
+  if (record.status === 'completed') return { ...info, action: 'completed' };
+  if (record.simulation) return { ...info, action: 'simulation' };
+  if (requiresHostEvidence(record) && !record.cliBoundary) return { ...info, action: 'brief' };
+  if (record.status === 'conversation-pending') {
+    return { ...info, action: record.cliBoundary ? 'verify-and-adopt' : 'manual-adopt' };
+  }
+  if (record.cliBoundary && (['prepared', 'files-reverted'].includes(record.status) ||
+      (record.status === 'conversation-failed' && record.errorCode === 'CLI_FORK_NOT_STARTED'))) {
+    return { ...info, action: 'confirm-conversation' };
+  }
+  return { ...info, action: 'brief' };
+}
+
+export async function readPairedRecovery(root, id) {
+  const ledger = await readLedger(root);
+  const journal = await loadJournal(root, ledger);
+  const records = id ? journal.records.filter(record => record.id === id) : journal.records;
+  return { ...journal, records, recovery: records.map(record => recoveryFor(ledger, record)) };
+}
+
+async function settleConversation(root, id, {
+  ok, errorCode = null, childSessionId = null, env = process.env, executable,
+}, adopted) {
   if (typeof ok !== 'boolean') fail('INVALID_INPUT', '需要 ok 布尔值');
   if (errorCode !== null) text(errorCode, 'errorCode', 100);
   if (childSessionId !== null) text(childSessionId, 'childSessionId', 300);
   const absolute = resolve(root);
+  const prior = await getPairedRollback(absolute, id);
+  if (!prior) fail('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
+  if (ok && childSessionId === prior.sessionId && (adopted || requiresHostEvidence(prior))) {
+    fail('PAIRED_ROLLBACK_CHILD_NOT_NEW', '子会话不能是源会话');
+  }
+  // Host I/O must not hold the project writer lock. Revalidate the journal
+  // and ledger under that lock before committing the observed result.
+  if (ok && requiresHostEvidence(prior) && prior.status !== 'completed') {
+    if (!prior.cliBoundary || prior.status !== 'conversation-pending') {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', '缺少可核验的待认领会话边界');
+    }
+    await verifyCliChild(absolute, prior, { childSessionId, env, executable });
+  }
   const lock = await acquireLock(absolute);
   try {
     const ledger = await readLedger(absolute);
     const journal = await loadJournal(absolute, ledger);
     const record = journal.records.find(item => item.id === id);
-    if (!record) fail('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
-    if (record.status === 'completed' && ok === true) return record;
-    if (!['files-reverted', 'conversation-pending', 'conversation-failed'].includes(record.status)) {
-      fail('PAIRED_ROLLBACK_STATE_CONFLICT', `当前日志状态 ${record.status} 不能记录对话结果`);
+    if (!record || !record.transactionId || !activeRevert(ledger, record)) {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', '改选已失效或文件事务不匹配');
+    }
+    if (record.status === 'completed' && ok && record.childSessionId === childSessionId &&
+        (!adopted || record.adopted)) return record;
+    const allowed = adopted || requiresHostEvidence(record) ? ['conversation-pending'] :
+      ['files-reverted', 'conversation-pending', 'conversation-failed'];
+    if (JSON.stringify(record) !== JSON.stringify(prior) || !allowed.includes(record.status)) {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', '配对回退状态已变化');
+    }
+    if (ok && childSessionId && journal.records.some(r => r.id !== id && r.host === record.host &&
+        r.childSessionId === childSessionId && r.status === 'completed')) {
+      fail('PAIRED_ROLLBACK_STATE_CONFLICT', '子会话已被另一分支使用');
     }
     record.status = ok ? 'completed' : 'conversation-failed';
     record.errorCode = ok ? null : (errorCode ?? 'CONVERSATION_ROLLBACK_FAILED');
-    record.childSessionId = childSessionId;
+    record.childSessionId = ok ? childSessionId : null;
+    record.adopted = adopted;
     record.updatedAt = nowIso();
     journal.updatedAt = record.updatedAt;
     await writeJournal(absolute, journal, lock);
@@ -274,39 +365,26 @@ export async function markPairedRollbackConversation(root, id, {
   }
 }
 
-/**
- * Adopt a host-created child session after an ambiguous result. Only the
- * explicit external child id can complete the operation; this never reruns
- * the conversation side effect. Idempotent for the same adopted child.
- */
-export async function adoptPairedRollbackConversation(root, id, { childSessionId } = {}) {
-  text(childSessionId, 'childSessionId', 300);
-  const absolute = resolve(root);
-  const lock = await acquireLock(absolute);
-  try {
-    const ledger = await readLedger(absolute);
-    const journal = await loadJournal(absolute, ledger);
-    const record = journal.records.find(item => item.id === id);
-    if (!record) fail('PAIRED_ROLLBACK_NOT_FOUND', '没有找到该配对回退日志');
-    if (record.status === 'completed' && record.adopted === true &&
-        record.childSessionId === childSessionId) return record;
-    if (!['files-reverted', 'conversation-pending', 'conversation-failed'].includes(record.status)) {
-      fail('PAIRED_ROLLBACK_STATE_CONFLICT', `当前日志状态 ${record.status} 不能 adopt 对话结果`);
-    }
-    if (childSessionId === record.sessionId) {
-      fail('PAIRED_ROLLBACK_CHILD_NOT_NEW', 'adopt 的 childSessionId 不能等于 source sessionId');
-    }
-    record.status = 'completed';
-    record.childSessionId = childSessionId;
-    record.adopted = true;
-    record.errorCode = null;
-    record.updatedAt = nowIso();
-    journal.updatedAt = record.updatedAt;
-    await writeJournal(absolute, journal, lock);
-    return record;
-  } finally {
-    await lock.release();
+export function markPairedRollbackConversation(root, id, options = {}) {
+  return settleConversation(root, id, options, false);
+}
+
+export async function adoptPairedRollbackConversation(root, id, options = {}) {
+  text(options.childSessionId, 'childSessionId', 300);
+  return settleConversation(root, id, { ...options, ok: true }, true);
+}
+
+// Reconcile a crash between the core commit and the host journal write.
+// No file operation or conversation call is issued here.
+export async function reconcilePairedFiles(root, record) {
+  const ledger = await readLedger(root);
+  const tx = activeRevert(ledger, record);
+  if (!tx) fail('PAIRED_FILES_NOT_REVERTED', '未确认匹配的文件回退和改选节点');
+  if (record.status === 'prepared') {
+    return markPairedRollbackFiles(root, record.id, { revision: tx.revision, transactionId: tx.id });
   }
+  if (!record.transactionId || record.revision !== tx.revision) fail('PAIRED_ROLLBACK_STATE_CONFLICT', '文件事务不匹配');
+  return record;
 }
 
 export async function markPairedRollbackFailed(root, id, { errorCode = 'FILE_REVERT_FAILED' } = {}) {
@@ -321,6 +399,7 @@ export async function markPairedRollbackFailed(root, id, { errorCode = 'FILE_REV
     if (record.status !== 'prepared') {
       fail('PAIRED_ROLLBACK_STATE_CONFLICT', `当前日志状态 ${record.status} 不能标记失败`);
     }
+    if (committedRevert(ledger, record)) return record;
     record.status = 'failed';
     record.errorCode = errorCode;
     record.updatedAt = nowIso();
@@ -385,18 +464,14 @@ export async function resumePairedRollbackSimulation(root, {
     };
   }
 
-  if (record.status === 'prepared') {
-    const ledger = await readLedger(root);
-    const transaction = ledger.transactions.find(item =>
-      item.action === 'revert' && item.status === 'committed' &&
-      item.forkId === record.forkDecisionId && item.decisionIds?.includes(record.decisionId));
-    if (!transaction) {
-      return { ok: false, status: 'prepared', code: 'PAIRED_FILES_NOT_REVERTED', record };
-    }
-    await markPairedRollbackFiles(root, record.id, {
-      revision: transaction.revision ?? ledger.revision, transactionId: transaction.id,
-    });
-    record = await getPairedRollback(root, rollbackId);
+  if (requiresHostEvidence(record)) return { ok: false, status: record.status, code: 'PAIRED_CLI_REQUIRED', record };
+  if (session && session.id !== record.sessionId) {
+    return { ok: false, status: record.status, code: 'PAIRED_SESSION_MISMATCH', record };
+  }
+  try { record = await reconcilePairedFiles(root, record); }
+  catch (error) {
+    if (error.code !== 'PAIRED_FILES_NOT_REVERTED') throw error;
+    return { ok: false, status: record.status, code: error.code, record };
   }
 
   if (!session) {

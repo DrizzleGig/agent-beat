@@ -1,14 +1,14 @@
-// Use the unmodified 0.9.0 writer, including its own validation and locking.
+// Use the unmodified released writers, including their own validation and locking.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { callTool, CLI_BIN, startServer } from '../scripts/mcp-fixture.js';
-import { enableSteps, final, first, original, path, scenePlan } from '../scripts/step-fixture.js';
+import { enableSteps, final, first, multiPlan, original, outline, path, revised, scenePlan, setting } from '../scripts/step-fixture.js';
 import {
   backupPath, computeLedgerHash, gateProject, gateProjectSync, getStatus, ledgerPath, migrateLedger, readLedger,
 } from '../src/core/index.js';
@@ -17,12 +17,23 @@ import { reviewRevert } from '../src/core/rollback.js';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const release = 'b6f34d691d404b3b7e3f511259f32aa0f4d18051';
+const release010 = '69ab1d5d5984b67b82a5eaefa2f4343f6adc3885';
 const tgz = process.env.AGENT_BEAT_V090_TGZ;
+const previousTgz = process.env.AGENT_BEAT_V0100_TGZ;
+const candidateTgz = process.env.AGENT_BEAT_CANDIDATE_TGZ;
+const skip010 = previousTgz || spawnSync('git', ['cat-file', '-e', release010], { cwd: repo, windowsHide: true }).status === 0
+  ? false : 'Fetch v0.10.0 or supply AGENT_BEAT_V0100_TGZ';
 const options = { cwd: repo, windowsHide: true, timeout: 30000 };
 const hasRelease = tgz || spawnSync('git', ['cat-file', '-e', release], options).status === 0;
 const skip = hasRelease ? false : 'Fetch the v0.9.0 commit or set AGENT_BEAT_V090_TGZ to the published tarball';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 let temp, stable, oldBin;
+function extractRelease(dir, commit) {
+  const archive = join(dir, 'release.tar');
+  execFileSync('git', ['archive', '--prefix=package/', '-o', archive, commit, 'package.json', 'bin', 'src'], options);
+  execFileSync('tar', ['-xf', archive, '-C', dir], options);
+}
+
 before(async () => {
   if (skip) return;
   temp = await mkdtemp(join(tmpdir(), 'agent-beat-compat-'));
@@ -31,9 +42,7 @@ before(async () => {
     assert.equal(hash(await readFile(tgz)), '4e8748719fe9ebe621e6402cd9c55f1458f8577e056b333c1f19bd6f57f9a827');
     execFileSync('tar', ['-xzf', tgz, '-C', temp], options);
   } else {
-    const archive = join(temp, 'release.tar');
-    execFileSync('git', ['archive', '--prefix=package/', '-o', archive, release, 'package.json', 'bin', 'src'], options);
-    execFileSync('tar', ['-xf', archive, '-C', temp], options);
+    extractRelease(temp, release);
   }
   await symlink(join(repo, 'node_modules'), join(stable, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   oldBin = join(stable, 'bin', 'agent-beat.js');
@@ -49,19 +58,20 @@ function cli(bin, root, ...args) {
   return { exit: result.status, ...JSON.parse(result.stdout) };
 }
 
-async function scene(t, old = false) {
+async function scene(t, base = repo, plan = scenePlan) {
   const root = await mkdtemp(join(tmpdir(), 'agent-beat-scene-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
   const git = (...args) => execFileSync('git', args, { ...options, cwd: root, stdio: 'pipe' });
   git('init', '-q');
   const file = join(root, path);
   await writeFile(file, original);
-  git('-c', 'core.autocrlf=false', 'add', '--', path);
-  const load = name => import(pathToFileURL(join(old ? stable : repo, 'src', 'core', name)));
+  if (plan.paths.includes(outline)) await writeFile(join(root, outline), setting);
+  git('-c', 'core.autocrlf=false', 'add', '--', ...plan.paths);
+  const load = name => import(pathToFileURL(join(base, 'src', 'core', name)));
   const { initLedger, planDecision } = await load('index.js');
   const { reviewDecision } = await load('requests.js');
   await initLedger({ root });
-  const { decision: { id } } = await planDecision(root, scenePlan);
+  const { decision: { id } } = await planDecision(root, plan);
   await reviewDecision(root, { id }, { present() {}, choose: () => ({ type: 'option', optionId: 'a' }) });
   const phase = (name, bin = CLI_BIN) => cli(bin, root, 'artifact', '--id', id, '--operation', 'scene', '--phase', name);
   const start = async () => {
@@ -72,8 +82,8 @@ async function scene(t, old = false) {
 }
 
 // Snapshot all metadata, including backup, archives, receipts and saved blobs.
-async function snapshot(root) {
-  const files = [path, '.git/index'];
+async function snapshot(root, ...extra) {
+  const files = [path, '.git/index', ...extra];
   const dir = '.agent-beat';
   for (const name of await readdir(join(root, dir), { recursive: true })) files.push(join(dir, name));
   const result = {};
@@ -86,7 +96,7 @@ async function snapshot(root) {
 }
 
 test('ordinary v4 created and recorded by 0.9.0 remains readable and writable', { skip }, async t => {
-  const { root, file, id, phase } = await scene(t, true);
+  const { root, file, id, phase } = await scene(t, stable);
   assert.equal(phase('prepare', oldBin).exit, 0);
   await writeFile(file, final);
   assert.equal(cli(oldBin, root, 'compile').exit, 0);
@@ -141,6 +151,202 @@ test('v5 requires an explicit previewed upgrade and keeps the exact v4 original'
   assert.equal((await getStatus(root)).migrationRequired, false);
   assert.equal(phase('prepare-steps').exit, 0);
   assert.deepEqual(await readFile(applied.archive), bytes);
+});
+
+test('CLI distinguishes v6 from the revision and reports the last registration and verified line for each path', async t => {
+  const { root, file, id } = await scene(t, repo, multiPlan);
+  const text = (...args) => execFileSync(process.execPath, [CLI_BIN, ...args], { ...options, cwd: root, encoding: 'utf8' });
+  const p = cli(CLI_BIN, root, 'migrate', '--multi-steps');
+  assert.match(text('migrate', '--multi-steps'), /v4 → v6，修订号.*--multi-steps --apply/s);
+  const migration = text('migrate', '--multi-steps', '--apply', '--expected-revision', String(p.revision), '--expected-hash', p.hash);
+  assert.ok(migration.includes('账本格式 v6，修订号 ' + (p.revision + 1)));
+  assert.match(text('status'), /账本格式 v6 · 修订号/);
+  const phase = name => text('artifact', '--id', id, '--operation', 'cross', '--phase', name);
+  assert.match(phase('prepare-steps'), /下一项对应文件 "report\.md"/);
+  await writeFile(file, first);
+  const one = phase('record');
+  assert.match(one, /下一项对应文件 "outline\.md"/);
+  assert.match(one, /"outline\.md"  原始快照/);
+  assert.ok(one.includes('"report.md"  最近登记 ' + hash(first)));
+  await writeFile(join(root, outline), revised);
+  assert.match(phase('record'), /下一项对应文件 "report\.md"/);
+  await writeFile(file, final);
+  assert.match(phase('record'), /已登记 3\/3/);
+  assert.match(text('verify', '--id', id), /"report\.md" · 第 2 行.*"outline\.md" · 第 1 行.*"report\.md" · 第 3 行/s);
+});
+
+test('v6 preview and migration preserve a live v5 operation, its original backups and its first receipt', async t => {
+  const { root, phase, file, start } = await scene(t);
+  await start();
+  await writeFile(file, first);
+  const one = phase('record');
+  const prior = await snapshot(root);
+  const bytes = await readFile(ledgerPath(root));
+  const v4 = await readFile(join(root, '.agent-beat', 'ledger.v4.original.json'));
+  const migrate = (...args) => cli(CLI_BIN, root, 'migrate', '--multi-steps', ...args);
+  const p = migrate();
+  assert.deepEqual([p.from, p.to, p.applied], [5, 6, false]);
+  assert.match(p.warning, /0\.10\.0/);
+  const apply = (rev, hash) => migrate('--apply', '--expected-revision', String(rev), '--expected-hash', hash);
+  assert.equal(migrate('--steps').error.code, 'INVALID_INPUT');
+  assert.equal(apply(p.revision - 1, p.hash).error.code, 'REVISION_CONFLICT');
+  assert.equal(apply(p.revision, '0'.repeat(64)).error.code, 'REVISION_CONFLICT');
+  assert.deepEqual(await snapshot(root), prior);
+  const applied = apply(p.revision, p.hash);
+  assert.equal(applied.revision, p.revision + 1);
+  assert.equal(applied.archive, join(root, '.agent-beat', 'ledger.v5.original.json'));
+  assert.deepEqual(await readFile(applied.archive), bytes);
+  assert.deepEqual(await readFile(backupPath(root)), bytes);
+  assert.deepEqual(await readFile(join(root, '.agent-beat', 'ledger.v4.original.json')), v4);
+  assert.deepEqual((await readLedger(root)).artifacts[0], one.artifact);
+  for (const args of [{}, { steps: true }, { multiSteps: true }]) {
+    assert.equal((await migrateLedger(root, args)).needed, false);
+  }
+  await writeFile(file, final);
+  assert.equal(phase('record').artifact.status, 'recorded');
+  assert.equal(cli(CLI_BIN, root, 'compile').outputs[0].verified, true);
+});
+
+// CI can use the original Git tree. Release rehearsals use two separately
+// installed archives so a new process cannot resolve the checkout's modules.
+async function installation(t, archive, expectedVersion) {
+  const dir = await mkdtemp(join(tmpdir(), 'agent-beat-installed-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const npm = process.env.npm_execpath ?? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  execFileSync(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund',
+    '--prefix', dir, resolve(archive)], { ...options, cwd: dir, timeout: 120000, stdio: 'pipe' });
+  const base = join(dir, 'node_modules', 'agent-beat');
+  const manifest = JSON.parse(await readFile(join(base, 'package.json'), 'utf8'));
+  assert.equal(manifest.version, expectedVersion);
+  return base;
+}
+
+async function previousInstallation(t) {
+  if (previousTgz) {
+    assert.equal(hash(await readFile(previousTgz)), '1f6424c7959541857718a755ef05e1245b95300950ae79e730ca0923e36e5d9a');
+    return installation(t, previousTgz, '0.10.0');
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'agent-beat-multi-compat-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
+  extractRelease(dir, release010);
+  const base = join(dir, 'package');
+  await symlink(join(repo, 'node_modules'), join(base, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  return base;
+}
+
+test('0.10.0 CLI and a bound MCP refuse v6 before and after receipts without changing either target', { skip: skip010 }, async t => {
+  const base = await previousInstallation(t);
+  const bin = join(base, 'bin', 'agent-beat.js');
+  const { root, file, id, phase } = await scene(t, repo, multiPlan);
+  const { client } = await startServer(t, root, { bin: join(base, 'bin', 'agent-beat-mcp.js') });
+  assert.equal((await callTool(client, 'beat_status')).json.schemaVersion, 4);
+  assert.equal(cli(bin, root, 'compile').exit, 0);
+  const upgrade = await enableSteps(root, { multiSteps: true });
+  assert.deepEqual([upgrade.from, upgrade.to], [4, 6]);
+  assert.equal(phase('prepare-steps').exit, 0);
+  const reject = async () => {
+    const prior = await snapshot(root, outline);
+    const args = { id, operationId: 'scene', phase: 'record', expectedRevision: (await readLedger(root)).revision };
+    const failed = await callTool(client, 'beat_artifact', args);
+    assert.equal(failed.json.error.code, 'LEDGER_CORRUPT');
+    assert.deepEqual(await snapshot(root, outline), prior);
+    for (const result of [cli(bin, root, 'compile'), phase('record', bin)]) {
+      assert.equal(result.exit, 3);
+      assert.equal(result.error.code, 'LEDGER_CORRUPT');
+      assert.match(result.error.message, /schemaVersion/);
+    }
+    assert.deepEqual(await snapshot(root, outline), prior);
+  };
+  await writeFile(file, first);
+  await reject();
+  assert.equal(phase('record').artifact.steps.receipts.length, 1);
+  await reject();
+  await writeFile(join(root, outline), revised);
+  assert.equal(phase('record').artifact.steps.receipts.length, 2);
+  await writeFile(file, final);
+  assert.equal(phase('record').artifact.steps.receipts.length, 3);
+  assert.equal(cli(CLI_BIN, root, 'verify', '--id', id).exit, 0);
+  await reviewRevert(root, { id }, () => true);
+  await reject();
+});
+
+test('live v5 upgrade preserves an unregistered edit across installed CLIs, MCP, panels and guards', { skip: skip010 }, async t => {
+  const previous = await previousInstallation(t);
+  const version = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8')).version;
+  const current = candidateTgz ? await installation(t, candidateTgz, version) : repo;
+  const { root, file, id, phase } = await scene(t, previous);
+  const oldCli = join(previous, 'bin/agent-beat.js');
+  const newCli = join(current, 'bin/agent-beat.js');
+  const upgrade = async (bin, flag, from, to) => {
+    const before = await snapshot(root);
+    const bytes = await readFile(ledgerPath(root));
+    const preview = cli(bin, root, 'migrate', flag);
+    assert.deepEqual([preview.exit, preview.from, preview.to, preview.applied], [0, from, to, false]);
+    assert.deepEqual(await snapshot(root), before);
+    const result = cli(bin, root, 'migrate', flag, '--apply', '--expected-revision', String(preview.revision),
+      '--expected-hash', preview.hash);
+    assert.equal(result.applied, true);
+    assert.deepEqual(await readFile(result.archive), bytes);
+    return result.revision;
+  };
+  await upgrade(oldCli, '--steps', 4, 5);
+  assert.equal(phase('prepare-steps', oldCli).exit, 0);
+  await writeFile(file, first);
+  const receipt = phase('record', oldCli).artifact.steps.receipts;
+  assert.equal(receipt.length, 1);
+  await writeFile(file, final);
+  const pending = await snapshot(root);
+  const bind = async base => {
+    const { client } = await startServer(t, root, { bin: join(base, 'bin/agent-beat-mcp.js') });
+    const panel = await openPanel(t, base, root);
+    assert.equal((await callTool(client, 'beat_status')).json.schemaVersion, 5);
+    assert.equal((await panel()).context.outputs[0].progress.fileState, 'awaiting-record');
+    const { createHostAdapter } = await import(pathToFileURL(join(base, 'src/hosts/dsh/index.js')));
+    return { client, panel, dsh: createHostAdapter({}, { root }) };
+  };
+  const old = await bind(previous), next = await bind(current);
+  assert.equal(old.client.getServerVersion().version, '0.10.0');
+  assert.equal(next.client.getServerVersion().version, version);
+  assert.equal(cli(newCli, root, 'compile').work.items[0].action, 'record-step');
+  assert.deepEqual(await snapshot(root), pending);
+  const expectedRevision = await upgrade(newCli, '--multi-steps', 5, 6);
+  const args = { id, phase: 'record', operationId: 'scene', expectedRevision };
+  const frozen = await snapshot(root);
+  assert.equal((await old.panel()).error.code, 'LEDGER_CORRUPT');
+  assert.equal((await callTool(old.client, 'beat_artifact', args)).json.error.code, 'LEDGER_CORRUPT');
+  assert.equal(phase('record', oldCli).error.code, 'LEDGER_CORRUPT');
+  const call = { name: 'write', arguments: { file_path: path, content: final }, callId: 'resume',
+    agent: { session: { id: 'test', header: { cwd: root } } }, signal: new AbortController().signal };
+  assert.match(old.dsh.guard(call), /LEDGER_CORRUPT/);
+  const hook = (host, tool_name, tool_input) => spawnSync(process.execPath, [
+    join(previous, 'bin', 'agent-beat-' + host + '-hook.js'), '--root', root,
+  ], { ...options, cwd: root, encoding: 'utf8',
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', cwd: root, tool_name, tool_input }) });
+  const claude = hook('claude', 'Write', { file_path: file, content: final });
+  assert.equal(claude.status, 2);
+  assert.match(claude.stderr, /LEDGER_CORRUPT/);
+  const codex = hook('codex', 'apply_patch', {
+    command: '*** Begin Patch\n*** Update File: report.md\n@@\n-晴天\n+下雨\n*** End Patch',
+  });
+  const denial = JSON.parse(codex.stdout).hookSpecificOutput;
+  assert.equal(denial.permissionDecision, 'deny');
+  assert.match(denial.permissionDecisionReason, /LEDGER_CORRUPT/);
+  assert.deepEqual(await snapshot(root), frozen);
+
+  assert.equal((await next.panel()).context.work.items[0].action, 'record-step');
+  assert.equal((await callTool(next.client, 'beat_compile')).json.work.items[0].action, 'record-step');
+  assert.equal((await callTool(next.client, 'beat_artifact', args)).json.artifact.completed, 2);
+  const retry = phase('record', newCli);
+  assert.equal(retry.replay, true);
+  assert.deepEqual(retry.artifact.steps.receipts, [...receipt, expectedRevision + 1]);
+  assert.equal((await next.panel()).context.outputs[0].verified, true);
+  const { reviewRevert: revert } = await import(pathToFileURL(join(current, 'src/core/rollback.js')));
+  assert.equal((await revert(root, { id }, () => true)).applied, true);
+  assert.equal(await readFile(file, 'utf8'), original);
+  assert.equal((await callTool(next.client, 'beat_status')).json.schemaVersion, 6);
+  assert.equal((await old.panel()).error.code, 'LEDGER_CORRUPT');
+  assert.equal(cli(oldCli, root, 'status').error.code, 'LEDGER_CORRUPT');
+  assert.equal(cli(newCli, root, 'doctor').exit, 0);
 });
 
 // Synthesize the pre-fix development schema only in disposable copies. The

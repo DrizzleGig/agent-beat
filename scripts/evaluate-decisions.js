@@ -8,7 +8,7 @@ import { initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { authorizeAuto } from '../src/core/delegations.js';
 import { setParticipationMode } from '../src/core/decision-points.js';
 import { createHostAdapter } from '../src/hosts/dsh/index.js';
-import { reviewedTasks } from './reviewed-tasks.js';
+import { reviewedTasks, sampleExtension } from './reviewed-tasks.js';
 
 const source = process.argv[2] ?? new URL('./decision-samples.json', import.meta.url);
 let input;
@@ -32,10 +32,9 @@ function score(group, sample, asked) {
 }
 
 async function replay(root, sample) {
-  const { from, to, outcome, ext = 'md' } = sample;
+  const { from, to, outcome } = sample;
   // Never let an external dataset specify a path or executable action.
-  assert.ok(['md', 'txt', 'js', 'ts', 'json', 'py', 'sql', 'csv', 'yaml'].includes(ext));
-  const path = 'report.' + ext;
+  const path = 'report.' + sampleExtension(sample.ext);
   await initLedger({ root });
   await writeFile(join(root, path), from);
   const mode = async mode => setParticipationMode(root, { mode,

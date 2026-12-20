@@ -114,14 +114,14 @@ export async function planPairedRollback(root, {
  * the original error after marking the journal failed when reviewRevert throws.
  */
 export async function commitPairedFileRevert(root, {
-  plan, decisionId, sessionId, atMessageId, strategy, mode, confirmedBy = 'local-terminal',
+  plan, decisionId, sessionId, atMessageId, strategy, mode, confirmedBy = 'local-terminal', cliBoundary, simulation,
 } = {}) {
   const record = await beginPairedRollback(root, {
     host: plan.host, decisionId, sessionId, atMessageId,
     surface: plan.surface, hostVersion: plan.hostVersion, strategy,
     mode: mode ?? plan.conversation.mode,
     forkDecisionId: plan.forkDecisionId,
-    planHash: plan.planHash, baseRevision: plan.revision,
+    planHash: plan.planHash, baseRevision: plan.revision, cliBoundary, simulation,
   });
   let fileResult;
   try {
@@ -182,7 +182,7 @@ export async function executePairedRollbackSimulation(root, {
   }
   const commit = await commitPairedFileRevert(root, {
     plan, decisionId, sessionId: session.id, atMessageId, strategy,
-    mode: plan.conversation.mode, confirmedBy,
+    mode: plan.conversation.mode, confirmedBy, simulation: true,
   });
   if (!commit.ok) return commit.result;
   const { record, fileResult, forkDecisionId } = commit;

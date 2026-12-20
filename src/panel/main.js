@@ -1,4 +1,5 @@
-// Terminal entry for the loopback-only read-only live panel.
+// Terminal entry for the authenticated loopback panel.
+import { packageVersion } from '../version.js';
 import { fail } from '../core/errors.js';
 import { consumeRootOption } from '../cli/root-option.js';
 import { errorEnvelope } from '../mcp/errors.js';
@@ -42,13 +43,14 @@ export function parsePanelArgs(argv) {
 
 function helpText() {
   return [
-    'agent-beat panel · loopback-only read-only live panel',
+    `agent-beat panel v${packageVersion} · loopback only`,
     '',
     'Usage: agent-beat-panel --root <project-directory> [--scope <scope-id>]',
     '',
     'The project must already be initialized with agent-beat. The panel binds',
     '127.0.0.1 on a random port, requires the one-time launch link printed here,',
-    'and never writes the ledger. Open that link in a browser; press Ctrl+C to stop.',
+    'and allows decisions, grants and file reverts after confirmation.',
+    'Keep the link private. Press Ctrl+C to stop.',
     '',
   ].join('\n');
 }
@@ -62,9 +64,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const panel = await startPanel({ root: parsed.root, scopeId: parsed.scope });
     process.stdout.write([
-      'agent-beat panel (read-only)',
+      `agent-beat panel v${packageVersion} · decisions, grants and file reverts require confirmation`,
       `Project: ${panel.projectName} · Scope: ${panel.scopeId}`,
-      'Open this one-time link in a browser:',
+      'Keep this one-time link private and open it in your browser:',
       panel.launchUrl,
       '',
       'Credentials are kept in memory and the launch token is single-use.',

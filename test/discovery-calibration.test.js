@@ -22,6 +22,30 @@ test('ignored retries stay quiet only for the same session, revision and exact o
   assert.equal(hints.list(session, ledger).length, 1);
 });
 
+test('dismissing a thirteenth observation preserves earlier fingerprints without expanding the list', () => {
+  const hints = createSuggestions(), session = { id: 'session' };
+  const ledger = { project: { id: 'project' }, revision: 2 };
+  const batch = Array.from({ length: 13 }, (_, i) => ({
+    scopeId: 'default', paths: ['a.md'], editHash: String(i),
+  }));
+  hints.add(session, ledger, batch);
+  const first = hints.list(session, ledger);
+  assert.equal(first.length, 12);
+  for (const item of first) hints.dismiss(session, ledger, item.id);
+  hints.add(session, ledger, batch);
+  const [last] = hints.list(session, ledger);
+  assert.equal(last.editHash, '12');
+  hints.dismiss(session, ledger, last.id);
+  hints.add(session, ledger, batch);
+  assert.deepEqual(hints.list(session, ledger), []);
+  const other = { id: 'other' };
+  hints.add(other, ledger, batch);
+  assert.equal(hints.list(other, ledger).length, 12);
+  ledger.revision++;
+  hints.add(session, ledger, batch);
+  assert.equal(hints.list(session, ledger).length, 12);
+});
+
 test('reviewed task splits isolate groups, missing observations and actual repeat prompts', () => {
   const task = { id: 'one', split: 'calibration', domain: 'writing', consent: true,
     redacted: true, blindReview: true, choices: [{ id: 'a', ask: true, from: 'a', to: 'b' }] };
@@ -31,6 +55,16 @@ test('reviewed task splits isolate groups, missing observations and actual repea
   assert.equal(reviewedTasks(data, 'calibration').summary.repeated, null);
   assert.deepEqual(reviewedTasks(data, 'holdout').summary, {
     split: 'holdout', tasks: 1, choices: 2, observed: 2, prompts: 3, repeated: 2 });
+  for (const ext of ['md', 'txt', 'js', 'ts', 'json', 'py', 'sql', 'csv', 'yaml']) {
+    const valid = { ...other, choices: [{ ...other.choices[0], ext }] };
+    assert.equal(reviewedTasks({ version: 1, tasks: [task, valid] }, 'holdout').samples[0].ext, ext);
+  }
+  for (const ext of ['bad', '', null, '../md', ['md']]) {
+    const invalid = { ...other, choices: [{ ...other.choices[0], ext }] };
+    for (const split of ['calibration', 'holdout']) {
+      assert.throws(() => reviewedTasks({ version: 1, tasks: [task, invalid] }, split), /choice\.ext/);
+    }
+  }
   for (const bad of [{ id: task.id }, { blindReview: false }, { consent: false },
     { redacted: false }, { choices: task.choices }, { choices: [{ ...other.choices[0], prompts: -1 }] }]) {
     assert.throws(() => reviewedTasks({ version: 1, tasks: [task, { ...other, ...bad }] }, 'calibration'));

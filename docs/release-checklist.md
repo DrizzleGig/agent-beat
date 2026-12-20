@@ -129,3 +129,25 @@
 **范围**　分步执行限单个已有文件，支持 2 至 8 项顺序明确、可唯一定位的文本替换。结果对照限改选节点与直接原节点。DSH 中断恢复已在隔离环境使用真实宿主和本地模拟模型验证。
 
 详见[分步执行与结果对照](execution-and-results.md) · [GitHub 版本页](https://github.com/DrizzleGig/agent-beat/releases/tag/v0.10.0) · [npm 版本页](https://www.npmjs.com/package/agent-beat/v/0.10.0)
+
+## 16. 1.0.0 发布核对
+
+使用[版本说明与升级指南](v1.0.0.md)核对兼容边界。默认 v4、单文件 v5、跨文件 v6。检查主程序、MCP、面板及两种钩子的实际加载路径。DSH 通过 `/agent-beat help` 显示加载的版本。旧进程均需重启。
+
+从包含两个历史提交的干净源码运行 `npm ci`、`npm run check`、`npm test`、`npm run evaluate:decisions`、`npm run verify:panel-ui` 和 `npm run verify:panel-ui-writes`。另用隔离环境验证 DSH。确认跨版本用例没有跳过。核对 `package-lock.json` 的根版本和依赖、所有新文件及 `git diff --check`。
+
+要复核实际归档，在同一 PowerShell 进程中将三个变量指向已核对的本地文件。以下流程不发布。
+
+```powershell
+$env:AGENT_BEAT_V090_TGZ = (Resolve-Path '..\archives\agent-beat-0.9.0.tgz').Path
+$env:AGENT_BEAT_V0100_TGZ = (Resolve-Path '..\archives\agent-beat-0.10.0.tgz').Path
+npm pack --ignore-scripts --pack-destination ..\archives
+$env:AGENT_BEAT_CANDIDATE_TGZ = (Resolve-Path '..\archives\agent-beat-1.0.0.tgz').Path
+Get-FileHash -LiteralPath $env:AGENT_BEAT_CANDIDATE_TGZ -Algorithm SHA256
+npm run verify:package
+node --test test/step-compat.test.js test/migration.test.js
+```
+
+确认 `candidateMatched` 为真。验证脚本逐字节核对同环境重新打包的文件，再安装指定归档。检查五个命令、DSH 入口、两种 MCP 协议及工具列表。兼容测试核对原版归档哈希，保留运行中的两个 MCP 和两个已登录面板，检查 v5 最后一步已写未登记时升级至 v6、旧入口拒绝、新版补登记、重试和文件回退。
+
+发布前在候选提交运行 `npm run release:check`，另核对 GitHub Actions、标签和 npm 版本占用。公开发布需要明确授权。发布后再记录 Git 提交、标签、Release 附件、npm 下载包及完整性校验，重新从公开源安装验证。

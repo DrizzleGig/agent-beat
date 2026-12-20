@@ -13,9 +13,25 @@ export const scenePlan = {
   ] }, { id: 'b', label: '原文', action: '保留', statusQuo: true, noChangeReason: '保留原文' }],
 };
 
-export async function enableSteps(root) {
-  const preview = await migrateLedger(root, { steps: true });
+export const outline = 'outline.md';
+export const setting = '大桥\n';
+export const revised = '码头\n';
+export const multiPlan = {
+  ...scenePlan, title: '场景联动', question: '调整季节、地点与天气？',
+  // The first edit intentionally targets the second declared file.
+  paths: [outline, path],
+  evidence: [...scenePlan.evidence, { id: 'outline', kind: 'file', path: outline }],
+  options: [{ ...scenePlan.options[0], changes: [
+    scenePlan.options[0].changes[0],
+    { entity: 'scene', key: 'place', from: '大桥', to: '码头', evidenceId: 'outline' },
+    scenePlan.options[0].changes[1],
+  ] }, scenePlan.options[1]],
+};
+
+export async function enableSteps(root, { multiSteps = false } = {}) {
+  const target = { steps: !multiSteps, multiSteps };
+  const preview = await migrateLedger(root, target);
   if (!preview.needed) return preview;
-  return migrateLedger(root, { steps: true, apply: true,
+  return migrateLedger(root, { ...target, apply: true,
     expectedRevision: preview.revision, expectedHash: preview.hash });
 }

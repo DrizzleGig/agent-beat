@@ -17,7 +17,7 @@ import { denyUncovered, mayWrite } from '../uncovered.js';
 import { messageChoices, createSuggestions, publicText } from './observation.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { artifactFor, artifactOperation } from '../../core/artifacts.js';
-import { stepImages } from '../../core/steps.js';
+import { stepBaseline } from '../../core/timeline.js';
 import { gateProject, verifyDecision } from '../../core/decisions.js';
 import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
@@ -523,8 +523,7 @@ export function createHostAdapter(ctx, config = {}) {
           if (claim.operationId) {
             const artifact = ledger.artifacts.find(a => a.id === claim.operationId && a.status === 'prepared');
             if (artifact?.steps) checkGitIndexSync(claim.root, artifact.gitBefore);
-            if (artifact) checkBaseline(claim.root, artifact.steps ?
-              [{ path: artifact.files[0].path, before: stepImages(artifact).current }] : artifact.files);
+            if (artifact) checkBaseline(claim.root, artifact.steps ? stepBaseline(artifact) : artifact.files);
           } else if (claim.versions !== fileVersions(claim.root, claim.paths)) {
             fail('ARTIFACT_DRIFT', SAFE_MESSAGES.ARTIFACT_DRIFT);
           }

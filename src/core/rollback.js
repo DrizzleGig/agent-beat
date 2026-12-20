@@ -4,6 +4,7 @@ import { fail } from './errors.js';
 import { mutateLedger, readLedger } from './ledger.js';
 import { audit, getScope, inputDecisions } from './decisions.js';
 import { artifactFor, assertLocalDecision, fileKey, hasOutputs, verifyInputs } from './artifacts.js';
+import { revertImpact } from './work.js';
 import { affectedDecisions } from './graph.js';
 import { nextDecisionId, nowIso, randomId } from './ids.js';
 import { digest, expectImage, gitState, readBlob } from './snapshots.js';
@@ -92,7 +93,8 @@ async function buildPlan(root, ledger, { id, fork = false, expectedRevision, exp
 }
 
 export async function previewRevert(root, input = {}) {
-  return buildPlan(root, await readLedger(root), input);
+  const plan = await buildPlan(root, await readLedger(root), input);
+  return { ...plan, impact: revertImpact(plan) };
 }
 
 function applyPlan(ledger, plan, confirmedBy = 'local-terminal') {

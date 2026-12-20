@@ -63,6 +63,7 @@ export async function panelStateFromLedger(root, ledger, { scopeId = 'default' }
     project: { name: ledger.project.name, domain: ledger.project.domain },
     scope: { id: scope.id, title: scope.title ?? null, status: scope.status },
     context: {
+      work: context.work,
       facts: context.facts,
       obligations: context.obligations,
       pending: context.pending,

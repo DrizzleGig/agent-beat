@@ -10,6 +10,9 @@ import { join } from 'node:path';
 import { artifactOperation, decideDecision, initLedger, planDecision, readLedger } from '../src/core/index.js';
 import { startPanel } from '../src/panel/server.js';
 import { reviewDecision } from '../src/core/requests.js';
+import { answer, choose, op } from './fixture.js';
+import { enableSteps, first, multiPlan, original, outline, path, setting } from './step-fixture.js';
+import { exampleRoutes } from './route-fixture.js';
 
 function chromePath() {
   const candidates = [
@@ -117,6 +120,22 @@ try {
     return outcome.exceptionDetails ? null : outcome.result?.value;
   };
   await send('Runtime.enable');
+  async function resize(width, dark) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 840, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+    await delay(150);
+  }
+  async function shot(name) {
+    if (!process.env.AGENT_BEAT_UI_CAPTURE_DIR) return;
+    await delay(160);
+    const result = await send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(join(process.env.AGENT_BEAT_UI_CAPTURE_DIR, 'panel-' + name + '.png'), Buffer.from(result.data, 'base64'));
+  }
+  async function key(key) {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key });
+    await delay(80);
+  }
+  await resize(1280, false);
   let initial = null;
   for (let attempt = 0; attempt < 80; attempt += 1) {
     initial = await evaluate(`JSON.stringify({
@@ -165,6 +184,7 @@ try {
   };
 
   await evaluate(`window.prompt = () => 'decide d-0001 a'; window.alert = () => {}; true`);
+  checks.draftNext = await evaluate("document.getElementById('next').innerText.includes('核对待确认草稿')");
   const clickedDecision = await evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent.startsWith('确认 a ·'));
     if (!button) return false;
@@ -201,6 +221,17 @@ try {
     await delay(150);
   }
   checks.fieldLocation = Boolean(committed?.detail?.includes('repo.api.version · 已对应 · 第 1 行'));
+  checks.verifiedLineSearch = await evaluate(`(() => {
+    const q = document.getElementById('search');
+    function search(value) {
+      q.value = value;
+      q.dispatchEvent(new Event('input', { bubbles: true }));
+      return document.querySelector('#routes [data-node]')?.dataset.node;
+    }
+    const valid = !search('src.txt:2') && search('src.txt:1') === 'd-0001';
+    search('');
+    return valid;
+  })()`);
   const clickedPreview = await evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent === '预览改选分支');
     if (!button) return false;
@@ -226,6 +257,11 @@ try {
     previewState.detail.includes('src.txt') &&
     previewState.detail.includes('agent-beat revert --id d-0001 --fork --apply') &&
     previewState.pwned === false && previewState.scriptedImage === false;
+  checks.impactCost = await evaluate(`(() => {
+    const el = document.querySelector('.impact');
+    return el === document.activeElement && el.innerText.includes('恢复 1 个文件') &&
+      el.innerText.includes('回退 1 条事实') && el.innerText.includes('撤回 1 项待办');
+  })()`);
   const clickedHealth = await evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent === '健康检查');
     if (!button) return false;
@@ -273,6 +309,8 @@ try {
   checks.applyRestoredFile = restoredFile === 'v1' &&
     ledgerAfterRevert?.transactions?.at(-1)?.confirmedBy === 'local-panel';
   const fork = ledgerAfterRevert?.transactions?.at(-1)?.forkId;
+  checks.followFork = await evaluate(`document.getElementById('position').innerText.includes('${fork}') &&
+    document.getElementById('next').innerText.includes('确认改选方案')`);
   if (fork) {
     await reviewDecision(root, { id: fork }, { present() {}, choose: () => ({ type: 'option', optionId: 'a' }) });
     const operation = { id: fork, operationId: 'op-second' };
@@ -298,6 +336,165 @@ try {
       await delay(150);
     }
   } else checks.comparison = false;
+
+  const prior = await choose(root, { paths: ['history.md', 'other.md'] });
+  await op(root, prior, 'prepare');
+  await writeFile(join(root, 'history.md'), 'v2');
+  await writeFile(join(root, 'other.md'), 'stable');
+  await op(root, prior, 'record');
+  const next = await choose(root, { paths: ['history.md'], from: 2, to: 3 });
+  await op(root, next, 'prepare');
+  await writeFile(join(root, 'history.md'), 'v3');
+  await op(root, next, 'record');
+  for (const mixed of [false, true]) {
+    if (mixed) await writeFile(join(root, 'other.md'), 'external');
+    const key = mixed ? 'mixedDrift' : 'laterRegistration';
+    await evaluate("document.getElementById('refresh').click()");
+    for (let attempt = 0; attempt < 60; attempt++) {
+      checks[key] = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('#outputs button')].find(b => b.textContent.includes('${prior}'));
+        if (!button) return false;
+        button.click();
+        const rows = [...document.querySelectorAll('#detail .row')].map(r => r.innerText);
+        const history = rows.find(text => text.includes('history.md') && text.includes('文件已有后续登记'));
+        const other = rows.find(text => text.includes('other.md'));
+        if (!history?.includes('工作区与最新登记一致') || !other) return false;
+        return ${mixed} ? button.innerText.includes('请核对工作区文件　other.md') && other.includes('ARTIFACT_DRIFT')
+          : button.innerText.includes('文件已有后续登记') && other.includes('文件与登记一致') && !history.includes('ARTIFACT_DRIFT');
+      })()`);
+      if (checks[key]) break;
+      await delay(150);
+    }
+  }
+  await enableSteps(root, { multiSteps: true });
+  await writeFile(join(root, path), original);
+  await writeFile(join(root, outline), setting);
+  const { decision: { id } } = await planDecision(root, multiPlan);
+  await answer(root, id);
+  await op(root, id, 'prepare-steps');
+  await writeFile(join(root, path), first);
+  const checkStep = async (key, expected) => {
+    await evaluate("document.getElementById('refresh').click()");
+    for (let i = 0; i < 60; i++) {
+      const detail = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('#outputs button')].find(b => b.textContent.includes('${id}'));
+        if (!button) return '';
+        button.click();
+        return document.getElementById('detail').innerText;
+      })()`);
+      checks[key] = expected.every(text => detail.includes(text));
+      if (checks[key]) break;
+      await delay(150);
+    }
+  };
+  await checkStep('stepWritten', ['待登记 · scene.season · report.md', '未执行 · scene.place · outline.md']);
+  checks.receiptFirst = await evaluate("document.querySelector('#next').innerText.includes('先登记') && document.querySelector('#next').innerText.includes('report.md')");
+  await op(root, id, 'record');
+  await checkStep('stepRecorded', ['已登记 · scene.season · report.md', '下一步 · scene.place · outline.md']);
+  await writeFile(join(root, path), first + '作者补充');
+  await checkStep('stepConflict', ['核对外部修改。report.md']);
+  checks.conflictFirst = await evaluate(`(() => {
+    const next = document.querySelector('#next');
+    next.querySelector('button').click();
+    return next.innerText.includes('暂停分步写入') && next.innerText.includes('report.md') &&
+      document.activeElement?.dataset.part === 'files';
+  })()`);
+  const routes = await exampleRoutes(root);
+  const appendix = 'work-' + 'review-'.repeat(11) + 'end.md';
+  const extra = await choose(root, { paths: [appendix], key: 'extras', dependsOn: [routes.right] });
+  await op(root, extra, 'prepare');
+  await writeFile(join(root, appendix), 'v2');
+  await op(root, extra, 'record');
+  const revision = (await readLedger(root)).revision;
+  await evaluate("document.getElementById('refresh').click()");
+  for (let i = 0; i < 80; i++) {
+    if (await evaluate(`(() => {
+      if (!document.getElementById('stamp').innerText.includes('r${revision}')) return false;
+      [...document.querySelectorAll('#outputs button')].find(b => b.textContent.includes('${routes.right}'))?.click();
+      const button = document.querySelector('[data-compare="true"]');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`)) break;
+    await delay(150);
+  }
+  for (let i = 0; i < 60; i++) {
+    checks.routeComparison = await evaluate(`(() => {
+      const body = document.getElementById('detail');
+      const text = body.innerText;
+      const details = body.querySelector('.route-lines');
+      if (!details) return false;
+      details.open = true;
+      return text.includes('整条路线的登记结果') && text.includes('原路线终稿') && text.includes('改选终稿') &&
+        text.includes('相对参照新增文件') && text.includes('相对参照移除文件') &&
+        !text.includes('无关路线内容') && !body.querySelector('img') && !window.__pwned &&
+        details.innerText.includes('旧版第 1–2 行 → 当前第 2–3 行') && details.innerText.includes('存在重复行');
+    })()`);
+    if (checks.routeComparison) break;
+    await delay(150);
+  }
+  checks.routeFocus = await evaluate("document.activeElement?.dataset.compare === 'true'");
+  await resize(360, true);
+  checks.darkComparison = await evaluate(`(() => {
+    const cells = [...document.querySelectorAll('.output-pair code')];
+    return getComputedStyle(document.documentElement).colorScheme === 'dark' &&
+      document.getElementById('detail').innerText.includes('${appendix}') && cells.length >= 2 &&
+      getComputedStyle(cells[0]).backgroundColor !== getComputedStyle(cells[1]).backgroundColor &&
+      cells[0].getBoundingClientRect().bottom <= cells[1].getBoundingClientRect().top &&
+      [document.documentElement, ...document.querySelectorAll('.bar, .layout, #detail, .work-strip, .output-pair, .row')]
+        .every(el => el.scrollWidth <= el.clientWidth + 1);
+  })()`);
+  await evaluate("document.querySelector('.route-summary')?.scrollIntoView({block:'start'})");
+  await shot('dark-route');
+  await evaluate("document.querySelector('[data-compare=\"false\"]')?.click()");
+  for (let i = 0; i < 60; i++) {
+    checks.routeSwitch = await evaluate(`(() => {
+      const text = document.getElementById('detail').innerText;
+      return text.includes('内容相同') && !text.includes('改选终稿') && !text.includes('整条路线的登记结果');
+    })()`);
+    if (checks.routeSwitch) break;
+    await delay(150);
+  }
+  const beforeSearch = await evaluate("document.getElementById('detail').dataset.id");
+  checks.lineSearch = await evaluate(`(() => {
+    const q = document.getElementById('search');
+    q.value = 'history.md:1';
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    q.focus();
+    return !!document.querySelector('[data-node="${next}"]') && !document.querySelector('[data-node="${prior}"]');
+  })()`);
+  await key('Escape');
+  checks.returnFromSearch = await evaluate("document.getElementById('detail').dataset.id") === beforeSearch;
+  await key('ArrowDown');
+  await key('Home');
+  checks.searchKeyboard = await evaluate("document.getElementById('search').value === '' && document.activeElement.dataset.node === 'd-0001'");
+  await key('ArrowLeft');
+  checks.keyboardFold = await evaluate(`document.querySelector('[data-fold="d-0001"]').getAttribute('aria-expanded') === 'false' &&
+    !document.querySelector('[data-node="${fork}"]')`);
+  await key('ArrowRight');
+  await key('End');
+  checks.keyboardEnd = await evaluate(`document.activeElement.dataset.node === '${extra}' &&
+    document.querySelector('[data-fold="d-0001"]').getAttribute('aria-expanded') === 'true'`);
+  await evaluate("document.getElementById('unfinished').open = true; document.querySelector('#work-list button').focus()");
+  await key('Escape');
+  checks.closeWork = await evaluate("!document.getElementById('unfinished').open && document.activeElement === document.querySelector('#unfinished summary')");
+  checks.locateTask = await evaluate(`(() => {
+    const q = document.getElementById('search');
+    q.value = 'does-not-match';
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('unfinished').open = true;
+    document.getElementById('work-list').querySelector('button').click();
+    return !q.value && !document.getElementById('unfinished').open && document.activeElement.dataset.part === 'files' &&
+      document.getElementById('detail').dataset.id === '${id}' && (() => {
+        const pos = document.querySelector('[aria-current="true"]').getBoundingClientRect();
+        const list = document.getElementById('routes').getBoundingClientRect();
+        return pos.top >= list.top && pos.bottom <= list.bottom + 1;
+      })();
+  })()`);
+  await resize(1280, false);
+  await evaluate("window.scrollTo(0,0)");
+  await shot('work');
+  checks.readOnlyRoute = (await readLedger(root)).revision === revision;
   const ok = Object.values(checks).every(Boolean);
   process.stdout.write(`${JSON.stringify({ ok, checks, title: initial.title, summary: initial.summary }, null, 2)}\n`);
   if (!ok) process.exitCode = 1;

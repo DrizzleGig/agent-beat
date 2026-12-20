@@ -2,6 +2,7 @@
 // file-revert + session-fork operation. Commands are invoked by DSH UI/CLI
 // adapters for an exact live agent, not by the model as a tool call.
 import { SAFE_MESSAGES } from '../../core/messages.js';
+import { packageVersion } from '../../version.js';
 import { participationView } from '../../core/decision-points.js';
 import { activeGrant } from '../../core/delegations.js';
 import { parentsOf } from '../../core/graph.js';
@@ -14,6 +15,7 @@ export const DSH_COMMAND_NAME = 'agent-beat';
 function usage() {
   return [
     'agent-beat DSH 分支命令（只影响当前项目/当前源会话）：',
+    `agent-beat v${packageVersion}`,
     '/agent-beat preview <decisionId>',
     `/agent-beat branch <decisionId> confirm <预览摘要>  # 回退文件并 fork 当前 DSH 会话`,
     '/agent-beat branch <decisionId> resume  # 恢复已提交回退后的会话分支',
@@ -29,8 +31,9 @@ function errorText(error, decisionId) {
   const message = SAFE_MESSAGES[code] ?? error?.message ?? '操作失败';
   let text = `agent-beat 未执行 [${code}]：${message}`;
   if (['DSH_BRANCH_FORK_FAILED', 'DSH_BRANCH_AMBIGUOUS'].includes(code) && decisionId) {
-    text = `[${code}] 请核对分支状态。已有子会话时用 /agent-beat branch ${decisionId} adopt <childSessionId> 绑定。`;
-    if (error.details?.branchId) text += `\n仅在核实没有生成子会话后运行 /agent-beat branch ${decisionId} retry ${error.details.branchId} no-child`;
+    text = '[' + code + '] 文件回退已提交。请在源会话核对子会话列表，存在时使用 /agent-beat branch ' + decisionId + ' adopt <childSessionId> 认领。';
+    if (error.details?.retryable) text += '\n确认没有生成子会话后运行 /agent-beat branch ' + decisionId + ' retry ' + error.details.branchId + ' no-child';
+    else text += '\n创建结果不确定，不会再次分叉。也可从改选节点复制续接摘要。';
   }
   return text;
 }

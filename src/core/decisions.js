@@ -2,6 +2,7 @@
 import { fail } from './errors.js';
 import { captureEvidence } from './evidence.js';
 import { checkPrepared, verifyOutputs } from './artifacts.js';
+import { stepPath } from './timeline.js';
 import { activeGrant, matchGrant } from './delegations.js';
 import { getParticipationMode, participationView, classifyDecisionPoint } from './decision-points.js';
 import { pathKey, projectPathsForDecision, relativePath } from './paths.js';
@@ -307,10 +308,12 @@ export async function gateProject(root, { scopeId = 'default', tool = null, path
   const observedPatch = tool === 'patch' && typeof options.observe === 'function' && !operation.destructive;
   const match = (tool === 'write' || observedPatch) && artifact && artifact.scopeId === scopeId &&
     verdict.decisionIds.length === 1 && verdict.decisionIds[0] === artifact.decisionId &&
-    artifact.files.length === operation.paths.length &&
-    artifact.files.every(f => operation.paths.some(p => pathKey(p) === pathKey(f.path)));
+    (artifact.steps
+      ? operation.paths.length === 1 && pathKey(operation.paths[0]) === pathKey(stepPath(artifact))
+      : artifact.files.length === operation.paths.length &&
+        artifact.files.every(f => operation.paths.some(p => pathKey(p) === pathKey(f.path))));
   try {
-    if (!match) fail('OPERATION_MISMATCH', '操作、范围或整组文件与写前登记不一致');
+    if (!match) fail('OPERATION_MISMATCH', '操作、范围或目标文件与当前步骤或整组写前登记不一致');
     await checkPrepared(root, ledger, artifact);
     return { ...verdict, allowed: true, code: 'OK', message: '写前快照与声明匹配，仅供宿主检查', operationId };
   } catch (error) {

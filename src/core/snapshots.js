@@ -89,6 +89,7 @@ export async function readBlob(root, image) {
     }
   } catch (error) {
     if (error.code === 'UNSAFE_PATH') throw error;
+    if (error.code === 'ENOENT') fail('SNAPSHOT_CORRUPT', '缺少本地快照，停止恢复', { hash: image.hash, missing: true });
   }
   fail('SNAPSHOT_CORRUPT', '无法核验本地快照，停止恢复', { hash: image.hash });
 }
@@ -108,7 +109,7 @@ async function saveBlob(root, image, bytes) {
   await readBlob(root, image);
 }
 
-export async function currentImage(root, path, { save = false } = {}) {
+export async function currentImage(root, path, { save = false, expectedSize } = {}) {
   const { absolute, info } = await projectPath(root, path, { evidence: true });
   if (!info) {
     if (!(await maybeStat(dirname(absolute)))?.isDirectory()) {
@@ -117,6 +118,7 @@ export async function currentImage(root, path, { save = false } = {}) {
     return { ...missing };
   }
   if (!info.isFile() || info.mode & 0o7000) fail('UNSAFE_PATH', '快照仅支持普通文件', { path });
+  if (expectedSize !== undefined && info.size !== expectedSize) fail('ARTIFACT_DRIFT', '文件大小已变化', { path });
   if (info.size > MAX_FILE_BYTES) fail('ARTIFACT_TOO_LARGE', '单文件快照上限为 10 MiB', { path });
   const bytes = await readStable(absolute, info, 'ARTIFACT_DRIFT');
   const image = { existed: true, size: bytes.length, hash: digest(bytes), mode: info.mode & 0o777 };

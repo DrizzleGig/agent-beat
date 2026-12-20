@@ -170,8 +170,8 @@ export async function mutateLedger(root, mutate, { expectedRevision, transaction
   return changeLedger(root, mutate, expectedRevision, undefined, transaction);
 }
 
-export async function migrateLedger(root, { apply = false, steps = false, expectedRevision, expectedHash } = {}) {
-  if (apply === false) return { ...describeMigration(await readLedger(root), steps), applied: false };
+export async function migrateLedger(root, { apply = false, steps = false, multiSteps = false, expectedRevision, expectedHash } = {}) {
+  if (apply === false) return { ...describeMigration(await readLedger(root), steps, multiSteps), applied: false };
   if (apply !== true || expectedRevision === undefined || typeof expectedHash !== 'string'
       || !/^[0-9a-f]{64}$/.test(expectedHash)) {
     fail('INVALID_INPUT', '执行升级需要预览中的 expectedRevision 和 expectedHash');
@@ -180,7 +180,7 @@ export async function migrateLedger(root, { apply = false, steps = false, expect
   const archive = join(ledgerDir(root), `ledger.v${version}.original.json`);
   const { ledger, result } = await changeLedger(root, draft => {
     if (draft.schemaVersion !== version) fail('REVISION_CONFLICT', '账本格式已变化，请重新预览');
-    return upgradeLedger(draft, expectedHash, steps);
+    return upgradeLedger(draft, expectedHash, steps, multiSteps);
   }, expectedRevision, archive);
   return { ...result, applied: true, archive, revision: ledger.revision, hash: ledger.integrity.ledgerHash };
 }

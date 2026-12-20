@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initLedger, planDecision, readLedger } from '../src/core/index.js';
+import { mutateLedger } from '../src/core/ledger.js';
 import { startPanel } from '../src/panel/server.js';
 
 function chromePath() {
@@ -148,6 +149,51 @@ try {
   if (!ready) throw new Error('panel did not render the pending decision');
   await evaluate(`window.alert = () => {}; true`);
   const checks = {};
+
+  // The same snapshot is polled every 2.5s. Unsent text and the selection
+  // must survive an actual response, a search miss and keyboard navigation.
+  const pollCount = await evaluate(`(() => {
+    const input = document.getElementById('custom-text');
+    input.closest('details').open = true;
+    input.focus();
+    input.value = '尚未保存的意见';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.setSelectionRange(2, 4);
+    return performance.getEntriesByType('resource').filter(r => r.name.endsWith('/api/state')).length;
+  })()`);
+  let polled = false;
+  for (let i = 0; i < 100 && !polled; i++) {
+    await delay(100);
+    polled = await evaluate(`performance.getEntriesByType('resource').filter(r => r.name.endsWith('/api/state')).length > ${pollCount}`);
+  }
+  await delay(200);
+  checks.draftDuringPoll = polled && await evaluate(`(() => {
+    const input = document.getElementById('custom-text');
+    return input?.value === '尚未保存的意见' && input.closest('details').open &&
+      input === document.activeElement && input.selectionStart === 2 && input.selectionEnd === 4;
+  })()`);
+  checks.draftAfterSearch = await evaluate(`(() => {
+    const search = document.getElementById('search');
+    search.focus();
+    for (const value of ['无匹配结果', '']) {
+      search.value = value;
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const input = document.getElementById('custom-text');
+    return input?.value === '尚未保存的意见' && input.closest('details').open && document.activeElement === search;
+  })()`);
+  checks.unsentIsLocal = (await readLedger(root)).decisions[0].draft == null;
+
+  // A concurrent update must not silently rebase an unsaved answer.
+  const changed = await mutateLedger(root, ledger => ledger.scopes.push({ id: 'other', status: 'active' }));
+  checks.recheckAfterRevision = await waitStamp(changed.ledger.revision) && await evaluate(`(() => {
+    const input = () => document.getElementById('custom-text');
+    const find = text => [...document.querySelectorAll('#detail button')].find(b => b.textContent === text);
+    const blocked = find('保存自定回答草稿')?.disabled && input()?.value === '尚未保存的意见';
+    find('已核对，继续编辑')?.click();
+    return blocked && input()?.value === '尚未保存的意见' && document.activeElement === input() &&
+      find('保存自定回答草稿')?.disabled === false;
+  })()`);
 
   // 1. Save a custom author answer with a structured diff from the real page.
   await evaluate(`(() => {

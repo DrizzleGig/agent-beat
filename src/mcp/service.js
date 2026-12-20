@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { artifactOperation } from '../core/artifacts.js';
 import { compileLedgerContext } from '../core/compile.js';
+import { stepPath } from '../core/timeline.js';
 import {
   gateProject,
   listDecisionsFromLedger,
@@ -15,6 +16,7 @@ import {
 import { fail } from '../core/errors.js';
 import { decideDecision, nextDecision } from '../core/requests.js';
 import { previewRevert } from '../core/rollback.js';
+import { fileEffect } from '../core/work.js';
 import { changeView, draftView, autoView } from '../core/views.js';
 import { errorEnvelope } from './errors.js';
 import { loadBoundLedger } from './project.js';
@@ -233,6 +235,7 @@ function artifactView(result) {
       decisionId: artifact.decisionId,
       status: artifact.status,
       ...(artifact.steps && { completed: artifact.steps.receipts.length, total: artifact.steps.images.length }),
+      ...(artifact.steps && artifact.status === 'prepared' && { nextPath: stepPath(artifact) }),
       files: artifact.files.map(file => ({
         path: file.path,
         before: imageView(file.before),
@@ -285,6 +288,7 @@ function revertView(plan) {
     fork: plan.fork === true,
     forkId: plan.forkId ?? null,
     planHash: plan.planHash,
+    impact: plan.impact,
     decisions: plan.decisions.map(decision => ({
       id: decision.id,
       title: decision.title,
@@ -293,6 +297,7 @@ function revertView(plan) {
       resolvedBy: decision.resolvedBy,
     })),
     files: plan.files.map(file => ({
+      effect: fileEffect(file),
       path: file.path,
       from: imageView(file.from),
       to: imageView(file.to),
@@ -412,7 +417,7 @@ const TOOLS = [
     schema: inputSchemas.compile,
     annotations: { readOnlyHint: true },
     description:
-      'Compile a portable context for a new conversation: active facts, open obligations, pending questions, and output states. Only a successful current check is marked verified. Read-only.',
+      'Compile active facts, open obligations, pending questions and output states. work.items lists checks in priority order within the selected scope. No item authorizes a write. A mapped history location traces unique lines through later registrations. It does not verify the old output. Only a successful current check is marked verified. Read-only.',
     run: service => async ({ scopeId = 'default' }) => {
       const ledger = await loadBoundLedger(service.binding);
       const context = await compileLedgerContext(service.binding.root, ledger, { scopeId });
@@ -424,7 +429,7 @@ const TOOLS = [
     schema: inputSchemas.gate,
     annotations: { readOnlyHint: true },
     description:
-      'Check whether a declared operation is allowed under the current ledger and filesystem state. Read-only; never executes the write. A successful call may return allowed=false. For a prepared write, pass the whole write group and its operationId. Pass tool="read" to check reads.',
+      'Check an operation without writing. A successful call may return allowed=false. Use tool="read" for reads. For ordinary writes pass the operationId and complete group. For ordered writes in current state pass the operationId and only the next field’s path from beat_compile. This checks paths and baselines. File hooks check the actual edit.',
     run: service => async (args) => {
       const ledger = await loadBoundLedger(service.binding);
       const scopeId = args.scopeId ?? 'default';
@@ -483,7 +488,7 @@ const TOOLS = [
     schema: inputSchemas.artifact,
     annotations: { readOnlyHint: false, destructiveHint: false },
     description:
-      'Prepare a write-group baseline or record the resulting files for a committed decision. Prepare saves the original bytes; record registers post-write bytes and optional checks. Use the same id and operationId for both. Only prepare and record are available here; abort, force and apply are not exposed. This tool never performs the edit and cannot execute commands.',
+      'Prepare a write-group baseline or record the resulting files for a committed decision. Reuse the id and operationId. For locally prepared ordered edits, record one awaiting-record step with expectedRevision, then recheck beat_compile. Only prepare and record are available here. This tool never performs the edit and cannot execute commands.',
     run: service => async (args) => {
       await assertBound(service);
       const result = await artifactOperation(service.binding.root, {

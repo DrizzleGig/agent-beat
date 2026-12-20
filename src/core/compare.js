@@ -5,19 +5,16 @@ import { fail } from './errors.js';
 import { readBlob, currentImage } from './snapshots.js';
 import { sameImage } from './timeline.js';
 import { assertCurrentLedger } from './schema.js';
-
-function lines(bytes) {
-  const text = bytes.toString('utf8');
-  if (!bytes.equals(Buffer.from(text)) || text.includes('\0')) return null;
-  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-}
+import { lineContent as content, textLines } from './line-map.js';
+import { branchRoutes, describeRoute, routeFile } from './routes.js';
 
 // Align by text, then show line-ending changes on their original pair.
 function difference(a, b, budget) {
   const n = a.length, m = b.length;
-  if (n + m > 2000 || (budget.cells -= (n + 1) * (m + 1)) < 0) return { status: 'limit' };
+  const cells = (n + 1) * (m + 1);
+  if (n + m > 2000 || cells > budget.cells) return { status: 'limit' };
+  budget.cells -= cells;
   const lengths = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-  const content = line => line.replace(/\r?\n$/, '');
   const left = a.map(content), right = b.map(content);
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
     lengths[i][j] = left[i] === right[j] ? lengths[i + 1][j + 1] + 1 :
@@ -47,20 +44,28 @@ function difference(a, b, budget) {
   return { status: 'changed', removed: n - unchanged, added: m - unchanged, truncated, rows };
 }
 
-export async function compareBranch(root, ledger, { id, scopeId = 'default', expectedRevision }) {
+export async function compareBranch(root, ledger, { id, scopeId = 'default', expectedRevision, route = false }) {
   assertCurrentLedger(ledger);
+  if (typeof route !== 'boolean') fail('INVALID_INPUT', 'route 必须为布尔值');
   if (ledger.revision !== expectedRevision) fail('REVISION_CONFLICT', '请刷新后重新对照');
   const child = ledger.decisions.find(d => d.id === id && d.scopeId === scopeId);
   const parent = ledger.decisions.find(d => d.id === child?.forkedFrom && d.scopeId === scopeId);
-  if (!child || !parent || !ledger.transactions.some(tx => tx.forkId === id && tx.id === parent.revertedBy)) {
+  const fork = ledger.transactions.find(tx => tx.forkId === id && tx.id === parent?.revertedBy);
+  if (!child || !parent || !fork) {
     fail('DECISION_NOT_FOUND', '请选择当前范围中的改选分支');
+  }
+  const budget = { cells: 1000000, rows: 120, bytes: 512 * 1024, ranges: 120, lines: 40000 };
+  const files = [];
+  if (route) {
+    const plan = branchRoutes(ledger, child, fork, scopeId);
+    for (const pair of plan.pairs) files.push(await routeFile(root, pair, plan.route.rightActive, budget, difference));
+    describeRoute(plan.route, files);
+    return { revision: ledger.revision, left: parent.id, right: id, route: plan.route, files };
   }
   const left = artifactFor(ledger, parent.id), right = artifactFor(ledger, id);
   if (left?.status !== 'reverted' || !['recorded', 'reverted'].includes(right?.status)) {
     fail('ARTIFACT_REQUIRED', '需要两条路线均已登记文件结果');
   }
-  const budget = { cells: 1000000, rows: 120, bytes: 512 * 1024 };
-  const files = [];
   for (const prior of left.files) {
     const file = right.files.find(f => fileKey(f.path) === fileKey(prior.path));
     if (!file) fail('OPERATION_MISMATCH', '两个分支的目标文件不同');
@@ -75,7 +80,7 @@ export async function compareBranch(root, ledger, { id, scopeId = 'default', exp
       catch (error) { if (!error.code) throw error; result.current = false; }
     }
     if (oldBytes.equals(newBytes)) { result.status = 'identical'; continue; }
-    const a = lines(oldBytes), b = lines(newBytes);
+    const a = textLines(oldBytes), b = textLines(newBytes);
     if (!a || !b) { result.status = 'binary'; continue; }
     Object.assign(result, difference(a, b, budget));
   }

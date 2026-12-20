@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SAFE_MESSAGES } from '../src/core/messages.js';
+import { reportVersion } from '../src/version.js';
 import { claudePostToolUse, claudePreToolUse, reasonText, safeCode } from '../src/hosts/claude.js';
 
 function usage() {
@@ -35,7 +36,7 @@ for (let index = 0; index < args.length; index += 1) {
   }
 }
 if (!root || !scopeId || !['auto', 'pre', 'post'].includes(phase)) {
-  usage();
+  if (!reportVersion(args, import.meta.url)) usage();
 } else {
   try {
     const event = JSON.parse(readFileSync(0, 'utf8'));

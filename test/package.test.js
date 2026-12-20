@@ -34,6 +34,8 @@ test('package manifest exposes all bins, the Skill, DSH bundle metadata and pinn
   assert.equal(pkg.scripts['verify:dsh-question'], 'node scripts/verify-dsh-question.js');
   assert.equal(pkg.scripts['verify:dsh-web-question'], 'node scripts/verify-dsh-web-question.js');
   assert.equal(pkg.scripts['verify:claude-host'], 'node scripts/verify-claude-host.js');
+  assert.equal(pkg.scripts['verify:claude-steps'], 'node scripts/verify-cli-steps.js claude');
+  assert.equal(pkg.scripts['verify:codex-steps'], 'node scripts/verify-cli-steps.js codex');
   assert.equal(pkg.scripts['verify:codex-config'], 'node scripts/verify-codex-config.js');
   assert.equal(pkg.scripts['verify:codex-hook'], 'node scripts/verify-codex-hook.js');
   assert.equal(pkg.type, 'module');
@@ -46,6 +48,23 @@ test('package manifest exposes all bins, the Skill, DSH bundle metadata and pinn
     assert.match(name, /^(@[a-z0-9-]+\/)?[a-z0-9-]+$/);
     assert.match(spec, /^\d+\.\d+\.\d+$/);
   }
+});
+
+test('all local entry points report the loaded installation without binding or creating a project', async t => {
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  const cwd = await mkdtemp(join(tmpdir(), 'agent-beat-version-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const run = (entry, ...args) => promisify(execFile)(process.execPath, [entry, ...args], { cwd, timeout: 30000 });
+  for (const bin of Object.values(pkg.bin)) {
+    const entry = join(ROOT, bin);
+    const { stdout, stderr } = await run(entry, '--version', '--json');
+    assert.equal(stderr, '');
+    assert.deepEqual(JSON.parse(stdout), { ok: true, version: pkg.version, entry, manifest: join(ROOT, 'package.json') });
+  }
+  const cli = join(ROOT, pkg.bin['agent-beat']);
+  assert.equal((await run(cli, '--version')).stdout.trim(), pkg.version);
+  await assert.rejects(run(cli, '--version', 'init'));
+  assert.equal(existsSync(join(cwd, '.agent-beat')), false);
 });
 
 test('the packaged Skill names the tested tools and keeps the human-only boundary', async () => {
@@ -89,7 +108,9 @@ test('npm pack contains the entry points, Skill and docs but no tests, handoff o
   for (const expected of [
     'package.json', 'README.md', 'LICENSE',
     'bin/agent-beat.js', 'bin/agent-beat-mcp.js', 'bin/agent-beat-panel.js', 'bin/agent-beat-claude-hook.js', 'bin/agent-beat-codex-hook.js',
-    'src/core/index.js', 'src/core/compile.js', 'src/core/project.js',
+    'src/version.js', 'src/core/index.js', 'src/core/compile.js', 'src/core/project.js',
+    'src/core/work.js', 'src/core/routes.js', 'src/core/line-map.js', 'src/core/steps.js',
+    'src/hosts/revert-link.js', 'src/hosts/session-boundary.js', 'docs/v1.0.0.md',
     'src/mcp/main.js', 'src/mcp/service.js', 'src/mcp/schemas.js', 'src/mcp/project.js', 'src/mcp/errors.js',
     'src/panel/server.js', 'src/panel/state.js', 'src/panel/auth.js', 'src/panel/preview.js',
     'src/panel/decide.js', 'src/panel/live.html', 'src/panel/app.js', 'src/panel/app.css',

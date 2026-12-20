@@ -1,5 +1,7 @@
 # agent-beat · Phase 4B：文件回退 + 对话回退统一配对（预览与模拟执行）
 
+> 本页保留各阶段的接口与实测记录。1.0.0 会核验宿主记录、消息边界和分叉事务。操作前请看[改选和对话恢复](execution-and-results.md#conversation-recovery)，尤其是响应丢失时的认领条件。
+
 2026-12-15 晚。前置：[Phase 4A 主流 Agent 对话回退矩阵](host-conversation-rollback-matrix.md)、[conversation-rollback.js](../src/hosts/conversation-rollback.js)。本阶段把 core 的**真实文件/事实回退**与 15 个宿主的**对话回退契约**放到同一份计划和一次受控执行里，明确“谁先做、不能做时怎么拒绝、做完文件后宿主步骤失败时留下什么状态”。真实账号、模型、真人确认后置；本轮不增加任何真实宿主 API 调用。
 
 ## 1. 实现

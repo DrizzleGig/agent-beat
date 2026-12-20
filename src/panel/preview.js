@@ -4,6 +4,7 @@
 // typed terminal phrase, and records the local-panel reviewer identity.
 import { fail } from '../core/errors.js';
 import { previewRevert, reviewRevert } from '../core/rollback.js';
+import { fileEffect } from '../core/work.js';
 import { HASH, sameImage } from '../core/timeline.js';
 
 const imageView = image => (image == null ? null : {
@@ -37,6 +38,7 @@ export async function panelRevertPreview(root, input = {}) {
     decisionId: plan.id,
     revision: plan.revision,
     planHash: plan.planHash,
+    impact: plan.impact,
     fork: plan.fork === true,
     forkId: plan.forkId ?? null,
     decisions: plan.decisions.map(decision => ({
@@ -45,6 +47,7 @@ export async function panelRevertPreview(root, input = {}) {
     })),
     files: plan.files.map(file => ({
       path: file.path,
+      effect: fileEffect(file),
       changed: !sameImage(file.from, file.to),
       from: imageView(file.from),
       to: imageView(file.to),

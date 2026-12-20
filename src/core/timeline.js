@@ -3,6 +3,8 @@
 import { fail } from './errors.js';
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_STEP_BYTES = 1024 * 1024;
+export const MULTI_STEPS_SCHEMA_VERSION = 6;
 export const HASH = /^[0-9a-f]{64}$/;
 export const OPERATION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 export const LOCAL_CONFIRMERS = Object.freeze(['local-terminal', 'local-panel']);
@@ -25,6 +27,46 @@ export function validImage(image) {
 
 export function sameImage(a, b) {
   return a.existed === b.existed && a.hash === b.hash && a.size === b.size && a.mode === b.mode;
+}
+
+// A v5 image has one implicit target. A v6 multi-file image names the
+// one file that changes at this position in the ordered plan.
+export function stepPath(artifact, index = artifact.steps.receipts.length) {
+  const image = artifact.steps.images[index];
+  return image && (artifact.files.length === 1 ? artifact.files[0].path : image.path);
+}
+
+export function stepBaseline(artifact) {
+  const current = new Map(artifact.files.map(f => [f.path, f.before]));
+  const { receipts, images } = artifact.steps;
+  for (let i = 0; i < receipts.length; i++) current.set(stepPath(artifact, i), images[i]);
+  return artifact.files.map(({ path }) => ({ path, before: current.get(path) }));
+}
+
+function validSteps(a, d, version, recorded, revision) {
+  const { images, receipts, sealed } = a.steps ?? {};
+  const multi = a.files.length > 1;
+  if ((multi && version < MULTI_STEPS_SCHEMA_VERSION) || !Array.isArray(images) ||
+      images.length < 2 || images.length !== d.chosen.changes.length || !Array.isArray(receipts) ||
+      !receipts.every((r, i) => revision(r) && r > (receipts[i - 1] ?? a.preparedRevision)) ||
+      (sealed !== undefined && !(sealed === true && recorded))) return false;
+  const seen = new Map();
+  for (const { path, before } of a.files) {
+    if (!before.existed || before.size > MAX_STEP_BYTES || seen.has(path)) return false;
+    seen.set(path, { mode: before.mode, hashes: new Set([before.hash]) });
+  }
+  for (const [i, image] of images.entries()) {
+    if (!validImage(image) || !image.existed || image.size > MAX_STEP_BYTES ||
+        (!multi && image.path !== undefined)) return false;
+    const target = seen.get(stepPath(a, i));
+    if (!target || target.hashes.has(image.hash) || image.mode !== target.mode) return false;
+    target.hashes.add(image.hash);
+  }
+  if ([...seen.values()].some(target => target.hashes.size === 1)) return false;
+  if (!recorded) return receipts.length < images.length && (a.status !== 'aborted' || !receipts.length);
+  if (!receipts.length || (sealed ? receipts.length >= images.length || receipts.at(-1) >= a.recordedRevision :
+    receipts.length !== images.length || receipts.at(-1) !== a.recordedRevision)) return false;
+  return stepBaseline(a).every(({ before }, i) => sameImage(before, a.files[i].after));
 }
 
 export function validateTimeline(ledger, decisions) {
@@ -104,18 +146,8 @@ export function validateTimeline(ledger, decisions) {
       a.files.every((file, i) => file?.path === d.paths[i] && validImage(file.before) &&
         (recorded ? file.after?.existed && validImage(file.after) : file.after === null)), '文件与决定或快照不一致');
     if (a.steps !== undefined) {
-      const { images, receipts, sealed } = a.steps ?? {};
-      const file = a.files[0];
-      requireRow(a.files.length === 1 && file.before.existed && Array.isArray(images) &&
-        images.length >= 2 && images.length === d.chosen.changes.length &&
-        images.every(i => validImage(i) && i.existed && i.size <= 1024 * 1024 && i.mode === file.before.mode) &&
-        new Set([file.before.hash, ...images.map(i => i.hash)]).size === images.length + 1 &&
-        Array.isArray(receipts) && receipts.every((r, i) => revision(r) && r > (receipts[i - 1] ?? a.preparedRevision)) &&
-        (sealed === undefined || (sealed === true && recorded)) &&
-        (recorded ? receipts.length > 0 && sameImage(file.after, images[receipts.length - 1] ?? {}) &&
-          (sealed ? receipts.length < images.length && receipts.at(-1) < a.recordedRevision :
-            receipts.length === images.length && receipts.at(-1) === a.recordedRevision)
-          : receipts.length < images.length && (a.status !== 'aborted' || !receipts.length)),
+      const { images, receipts } = a.steps ?? {};
+      requireRow(validSteps(a, d, ledger.schemaVersion, recorded, revision),
         '分步登记与文件版本不一致，请停止写入并运行 agent-beat doctor 检查', {
           reason: 'STEP_HISTORY_MISMATCH', projectId: ledger.project.id, revision: ledger.revision,
           operationId: a.id, decisionId: a.decisionId,

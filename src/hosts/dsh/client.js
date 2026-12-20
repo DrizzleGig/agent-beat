@@ -47,6 +47,9 @@ window.__ModuleLoader__.load({
 .ab-workbench .ab-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:4px 0}
 .ab-workbench .ab-pair code{font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;padding:6px;border-radius:5px;background:var(--rose);color:var(--ink)}
 .ab-workbench .ab-pair code+code{background:var(--tint)}
+.ab-workbench .ab-line-trace{margin:6px 0;overflow-wrap:anywhere}
+.ab-workbench .ab-line-trace summary{cursor:pointer;color:var(--accent);font-size:13px}
+.ab-workbench .ab-line-trace summary:focus-visible{outline:2px solid var(--accent)}
 .ab-workbench .ab-sub{color:var(--muted);font-size:12px;line-height:1.65}
 .ab-row{margin:6px 0;overflow-wrap:anywhere}
 .ab-workbench .ab-row:last-child{margin-bottom:0}
@@ -233,8 +236,29 @@ window.__ModuleLoader__.load({
 @container (max-width:309px){
   .ab-workbench .ab-top .ab-brand,.ab-workbench .ab-nav .ab-mono{display:none}
   .ab-workbench .ab-compare{grid-template-columns:1fr}
+  .ab-workbench .ab-pair{grid-template-columns:minmax(0,1fr)}
+  .ab-workbench .ab-pair code::before{content:"原路线　";font-weight:600}
+  .ab-workbench .ab-pair code+code::before{content:"改选　"}
   .ab-compare>svg{transform:rotate(90deg)}
   .ab-workbench .ab-tabs{gap:10px}
+}
+.ab-workbench .ab-work{background:var(--wash);border-bottom:1px solid var(--line);padding:6px 15px 9px;color:var(--muted);font-size:12px;overflow:auto;max-height:36%}
+.ab-workbench .ab-work .ab-flex{gap:5px}
+.ab-workbench .ab-work-state{flex-wrap:wrap;column-gap:12px}
+.ab-workbench .ab-work [aria-expanded]{flex:none;white-space:nowrap}
+.ab-workbench .ab-work [aria-expanded=true] .ab-arrow{transform:rotate(90deg)}
+.ab-workbench .ab-next,.ab-workbench .ab-work-list button{display:block;text-align:left;width:100%;font-size:13px;line-height:1.55;padding:5px 9px;border-radius:7px;background:var(--tint);color:var(--accent)}
+.ab-workbench .ab-work-list button{background:var(--sheet);margin:3px 0;color:var(--ink)}
+.ab-workbench .ab-work-list button:hover,.ab-workbench .ab-next:hover{box-shadow:inset 0 0 0 1px var(--accent)}
+.ab-workbench .ab-path{display:block;overflow-wrap:anywhere;font:12px/1.5 var(--mono);color:var(--ink)}
+.ab-workbench .ab-question:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.ab-workbench .ab-detail:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.ab-workbench .ab-pair code{tab-size:2}
+@container (max-width:430px){
+  .ab-workbench .ab-work{padding:4px 12px 7px}
+  .ab-workbench .ab-pair:has(code){grid-template-columns:minmax(0,1fr)}
+  .ab-workbench .ab-pair code::before{content:"原路线　";font-weight:600}
+  .ab-workbench .ab-pair code+code::before{content:"改选　"}
 }
 @media (prefers-reduced-motion:reduce){.ab-workbench *{transition:none!important}}
 `;
@@ -267,10 +291,15 @@ window.__ModuleLoader__.load({
     const chip = (label, style = '', symbol) => h('span', { className: 'ab-tag ' + style }, symbol && icon(symbol, 12), label);
     const badge = d => d.handoff.waiting ? 'wait' : d.status === 'committed' ? 'live' : 'past';
     const labelFor = d => d.handoff.waiting ? (d.draft ? '草稿待确认' : '等你决定') : STATUS[d.status] ?? d.handoff.label;
-    const state = (d, compact = false) => h('span', {
-      className: 'ab-state ab-' + (d.verification?.problem ? 'check-error' : badge(d)) + (compact ? ' ab-circle' : ''), title: d.verification?.problem ? verificationLabel(d.verification) : d.handoff.label,
-    }, icon(d.verification?.problem ? 'warning' : ({ wait: 'time', live: 'check', past: 'past' })[badge(d)],
-      compact ? 14 : 16), !compact && (d.verification?.problem ? verificationLabel(d.verification) : labelFor(d)));
+    const state = (d, compact = false) => {
+      const v = d.verification;
+      const style = v?.status === 'updated' ? 'past' : v?.problem ? 'check-error' : badge(d);
+      const label = v?.problem ? verificationLabel(v) : null;
+      return h('span', {
+        className: 'ab-state ab-' + style + (compact ? ' ab-circle' : ''), title: label ?? d.handoff.label,
+      }, icon(({ wait: 'time', live: 'check', past: 'past', 'check-error': 'warning' })[style],
+        compact ? 14 : 16), !compact && (label ?? labelFor(d)));
+    };
     const riskName = risk => ({ low: '低风险', medium: '中风险', high: '高风险', critical: '极高风险' })[risk] ?? risk;
     const reasonText = s => s.replace(/风险等级 (low|medium|high|critical)/g, (_, risk) => riskName(risk));
 
@@ -328,11 +357,11 @@ window.__ModuleLoader__.load({
     function matchesLine(d, target) {
       const path = target[1].replaceAll('\\', '/').replace(/^\.\//, '');
       const line = Number(target[2]);
-      return d.verification?.locations?.some(location => {
-        const name = location.path.toLowerCase();
-        return location.state === 'applied' && location.after && (name === path || name.endsWith('/' + path)) &&
-          location.after.startLine <= line && line <= location.after.endLine;
-      });
+      const at = (name, span) => span && (name === path || name.endsWith('/' + path)) &&
+        span.startLine <= line && line <= span.endLine;
+      return d.verification?.locations?.some(l => l.state === 'applied' && at(l.path.toLowerCase(), l.after)) ||
+        d.verification?.history?.some(link => link.current && link.locations?.some(l =>
+          l.mapping?.status === 'mapped' && at(link.path.toLowerCase(), l.mapping)));
     }
     const visibleText = d => [d.id, d.title, d.question, choice(d.chosen), d.draft?.customText,
       d.point.label, d.handoff.label, ...pathsFor(d), ...d.evidence.map(item => item.quote),
@@ -365,6 +394,45 @@ window.__ModuleLoader__.load({
       return rows.concat(decisions.filter(d => !visited.has(d.id)).map(d => ({ d, guides: [] })));
     }
 
+    // Keep host recovery local to DSH. Core progress never assumes a
+    // conversation exists, and navigation does not perform the listed action.
+    function Work({ work, tasks, current, go, busy, titles }) {
+      const [open, setOpen] = useState(false);
+      const toggle = React.useRef(null);
+      const next = tasks[0];
+      const jump = (id, task) => {
+        setOpen(false);
+        const result = task && ['resolve-conflict', 'record-step', 'review-output', 'check-step', 'check-operation',
+          'prepare-output', 'obligation'].includes(task.action);
+        go(id, undefined, result ? id : '');
+      };
+      const counts = work.counts;
+      return h('div', { className: 'ab-work', role: 'region', 'aria-label': '当前进度',
+        onKeyDown: e => {
+          if (e.key === 'Escape' && open && !e.nativeEvent?.isComposing) {
+            e.stopPropagation();
+            setOpen(false);
+            toggle.current?.focus();
+          }
+        } },
+        block('between', block('flex ab-work-state',
+          current ? '查看 ' + current.id + ' · ' + labelFor(current) : '没有匹配的决定',
+          work.latestId && work.latestId !== current?.id &&
+            action('最近生效 ' + work.latestId, () => jump(work.latestId), busy, 'ab-link')),
+          !tasks.length ? h('span', {}, '无未完成项') : h('button', { className: 'ab-flex ab-link', type: 'button', disabled: busy,
+            ref: toggle, 'aria-expanded': open, onClick: () => setOpen(!open) }, '未完成 ' + tasks.length + ' 项', chevron())),
+        next && !open && h('button', { className: 'ab-next', type: 'button', disabled: busy,
+          onClick: () => jump(next.decisionId, next), title: next.path ?? titles.get(next.decisionId) },
+          h('strong', {}, '下一步 · ' + next.label), current?.id !== next.decisionId && ' · ' + next.decisionId,
+          next.path && h('span', { className: 'ab-path' }, next.path)),
+        open && block('work-list',
+          sub('待确认 ' + counts.decisions + ' · 产物 ' + counts.outputs + ' · 待办 ' + counts.obligations +
+            (tasks.length > work.items.length ? ' · 对话 ' + (tasks.length - work.items.length) : '')),
+          ...tasks.map((item, index) => h('button', { type: 'button', key: index, disabled: busy, onClick: () => jump(item.decisionId, item) },
+            h('strong', {}, item.decisionId + ' · ' + item.label),
+            h('span', { className: 'ab-path' }, item.path ?? item.obligationId ?? titles.get(item.decisionId))))));
+    }
+
     function Routes({ view, rows, current, waiting, query, file, filter, update, selectNode, go, busy, open, expand, folded, toggleBranch }) {
       const [showFile, setShowFile] = useState(false);
       const paths = [...new Set(view.decisions.flatMap(pathsFor))].sort();
@@ -385,7 +453,7 @@ window.__ModuleLoader__.load({
         if (pos.bottom > box.bottom || pos.top < box.top) list.current.scrollTop += pos.top - box.top - 12;
       }, [current?.id, open, query, file, filter]);
       function browse(event, index) {
-        if (busy) return;
+        if (busy || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent?.isComposing) return;
         const row = rows[index];
         if (row.parent && !active && ((event.key === 'ArrowLeft' && !folded.has(row.d.id)) ||
           (event.key === 'ArrowRight' && folded.has(row.d.id)))) {
@@ -413,7 +481,17 @@ window.__ModuleLoader__.load({
         block('filter',
           block('search', icon('search', 16),
             h('input', { type: 'text', value: query, 'aria-label': '搜索问题、选项或编号', placeholder: '搜索决策或 文件名:行号',
-              onChange: e => update({ query: e.target.value }), disabled: busy }),
+              onChange: e => update({ query: e.target.value }), disabled: busy,
+              onKeyDown: e => {
+                if (e.nativeEvent?.isComposing) return;
+                if (e.key === 'ArrowDown' && rows.length) {
+                  e.preventDefault();
+                  list.current?.querySelector('.ab-node[aria-pressed="true"]')?.focus();
+                } else if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  update({ query: '' });
+                }
+              } }),
             query && iconButton('清空搜索', 'close', () => update({ query: '' }), busy),
             paths.length > 0 && iconButton('按文件筛选', 'file', () => {
               if (file) update({ file: '' });
@@ -561,12 +639,13 @@ window.__ModuleLoader__.load({
       const [target, setTarget] = useState(p.native ? 'native' : 'local');
       const required = 'revert ' + p.decisionId;
       return h('div', { className: 'ab-block' },
-        block('box caution', '将撤回 ' + p.decisions.length + ' 个决定。只恢复已登记的文件，外部操作和未登记的修改无法撤销。'),
+        block('box caution', h('strong', {}, p.impact.summary),
+          sub('只恢复已登记的文件，外部操作和未登记的修改无法撤销。')),
         heading('受影响的决定 · 新节点 ' + p.forkId),
         ...p.decisions.map(d => block('box', block('sub', d.scopeId + ' · ' + d.id), h('strong', {}, d.title), row(d.choice))),
         p.files.length > 0 && heading('涉及文件 · ' + p.files.length),
         ...p.files.map(f => h('details', { key: f.path, className: 'ab-why' },
-          h('summary', {}, chevron(), f.path, chip(f.changed ? '将恢复' : '内容相同')),
+          h('summary', {}, chevron(), f.path, chip(({ remove: '删除新增文件', permissions: '仅恢复权限', unchanged: '内容相同', restore: '将恢复' })[f.effect], f.effect === 'remove' ? 'risk' : undefined)),
           sub(hash(f.from) + ' → ' + hash(f.to)))),
         p.facts.length > 0 && heading('事实变化 · ' + p.facts.length), ...p.facts.map(item => diff(item)),
         p.obligations.length > 0 && heading('撤回待办 · ' + p.obligations.length), ...p.obligations.map(obligation),
@@ -581,6 +660,27 @@ window.__ModuleLoader__.load({
         action(target === 'native' ? '确认回退并分叉对话' : '确认回退并改选', () => submit('branch', {
           confirmation: phrase, planHash: p.planHash, target, nativeConfirmation: p.native?.confirmation,
         }, '已回退，新节点等待你改选'), busy || phrase !== required, 'ab-button ab-danger')));
+    }
+
+    function ConversationRecovery({ branch, busy, submit }) {
+      const [value, setValue] = useState('');
+      const { action: mode, eventSeq, id, updatedAt, inSource } = branch;
+      const adopt = mode === 'adopt', retry = mode === 'retry';
+      const label = adopt ? '核验并认领子会话' : retry ? '仅重试分叉' : '继续创建子会话';
+      const input = value.trim();
+      return block('box caution',
+        h('strong', {}, '文件已回退 · ' + (adopt ? '子会话待核对' : retry ? '分叉未创建' : '对话待恢复')),
+        sub('源会话事件 ' + eventSeq + ' · ' + id),
+        !inSource ? sub('请回到原决定的源会话处理。') : block('row',
+          sub(adopt ? '请先查看会话列表。认领会核对项目、工作区和继承内容，不会再次分叉。' :
+            retry ? '宿主在创建前拒绝了分叉。请确认会话列表中没有子会话。' :
+              '只继续上次的会话分叉，保留回退后的文件编辑。'),
+          (retry || adopt) && field(adopt ? '子会话编号' : '输入 no-child 确认没有子会话', value, setValue,
+            adopt ? 'session-…' : 'no-child'),
+          action(label, () => submit('recover-branch', { branchId: id, updatedAt, action: mode,
+            childSessionId: adopt ? input : undefined, confirmation: retry ? input : undefined }, '对话已恢复'),
+          busy || (adopt && !input) || (retry && input !== 'no-child'), 'ab-button ab-primary')),
+        sub('也可确认新选择后复制续接摘要，手动开启新对话。'));
     }
 
     function brief(resume) {
@@ -632,6 +732,7 @@ window.__ModuleLoader__.load({
       if (v.status === 'verified') return v.checkCount ? '核验通过' : '文件与依据已核对';
       if (v.status === 'check-failed') return '产物检查失败';
       if (v.status === 'unmatched') return '未能核对全部已选变化';
+      if (v.status === 'updated') return '文件已有后续登记';
       if (v.status === 'drift') return '文件已变化';
       if (v.status === 'unverified') return v.problem === 'EVIDENCE_STALE' ? '依据已变化' : '无法完成核验';
       return '尚未复核';
@@ -641,17 +742,19 @@ window.__ModuleLoader__.load({
       if (!v) return null;
       const lines = span => span.startLine === span.endLine ? '第 ' + span.startLine + ' 行'
         : '第 ' + span.startLine + '–' + span.endLine + ' 行';
-      return block(v.problem ? 'box caution' : 'box',
+      return block(v.problem && v.status !== 'updated' ? 'box caution' : 'box',
         h('strong', {}, verificationLabel(v)),
         sub(v.checkCount ? '约定检查 ' + v.checkCount + ' 项' : '未设置额外产物检查',
-          v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
-        v.status === 'drift' && row('当前文件与登记版本不同，请先核对后续修改。'),
+          v.status === 'updated' ? ' · 本次登记为历史版本' : v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
+        v.status === 'drift' && row(v.reviewPaths?.length ? '请核对工作区文件　' + v.reviewPaths.join('、')
+          : '当前文件与登记版本不同，请先核对后续修改。'),
         ...(v.history ?? []).map(link => row(link.path + ' · 后续登记 ',
           action(link.nextDecisionId, () => go(link.nextDecisionId), busy, 'ab-link'),
           link.latestDecisionId !== link.nextDecisionId && action('最新 ' + link.latestDecisionId,
             () => go(link.latestDecisionId), busy, 'ab-link'),
           sub(link.current ? '工作区与最新登记一致' : '工作区与最新登记不符，请先核对'),
-          ...(link.locations ?? []).map(loc => sub(loc.entity + '.' + loc.key + ' · 旧版' + lines(loc))))),
+          link.mappingIssue && sub(link.mappingIssue.reason),
+          ...(link.locations ?? []).map(loc => sub(loc.entity + '.' + loc.key + ' · ' + loc.trace)))),
         v.status === 'unmatched' && row('文件已登记，请对照确认的变化检查实际结果。仍可预览回退。'),
         ...(v.locations ?? []).map(loc => row(
           h('strong', {}, loc.entity + '.' + loc.key), ' · ',
@@ -663,13 +766,18 @@ window.__ModuleLoader__.load({
     function Comparison({ result }) {
       const cell = (c, sign) => h('code', {}, c ?
         sign + c.line + '  ' + c.text + (c.clipped ? '…' : '') + '  · ' + c.ending : '—');
-      return block('box', h('strong', {}, '两次登记的文件结果'), sub('仅显示变化行，行号属于各自版本。'),
+      return block('box', h('strong', {}, result.route ? '整条路线的登记结果' : '两次登记的文件结果'),
+        ...(result.route?.summary ?? []).map(message => row(message)),
+        sub(result.route ? '按依赖追踪到各自终稿。工作区状态以本次读取为准，刷新后可重新对照。' : '仅显示变化行，行号属于各自版本。'),
         ...result.files.map(f => row(h('strong', {}, f.path),
-          !f.sameBaseline && sub('两条路线的起始文件不同'),
-          f.modeChanged && sub('文件权限不同'),
-          f.current === false && sub('工作区与改选登记版本不同'),
+          ...(f.notes ?? []).map(note => sub(note)),
+          f.sameBaseline === false && sub('两条路线的起始文件不同'),
+          !result.route && f.modeChanged && sub('文件权限不同'),
+          !result.route && f.current === false && sub('工作区与改选登记版本不同'),
+          f.mapping?.ranges?.length > 0 && h('details', { className: 'ab-line-trace' },
+            h('summary', {}, '旧版行号与当前行号'), ...f.mapping.ranges.map(range => sub(range.trace))),
           f.status === 'changed' ? block('pair', chip('原路线 −' + f.removed, 'risk'), chip('改选 +' + f.added)) :
-            sub(({ identical: '内容相同', binary: '非 UTF-8 文本，内容不同', limit: '超出对照上限' })[f.status]),
+            !f.reason && sub(({ identical: '内容相同', binary: '非 UTF-8 文本，内容不同', limit: '超出对照上限' })[f.status]),
           ...(f.rows ?? []).map(r => block('pair', cell(r.left, '−'), cell(r.right, '+'))),
           f.truncated && sub('仅显示部分差异'))));
     }
@@ -689,9 +797,10 @@ window.__ModuleLoader__.load({
         sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
         d.progress && block('box', h('strong', {}, '已登记 ' + d.progress.completed + ' / ' + d.progress.total + ' 项'),
           d.progress.fileState === 'awaiting-record' && row('检测到下一步结果，请先登记，无需重复写入。'),
-          d.progress.fileState === 'conflict' && row('文件与分步记录不符，请先核对外部修改。'),
-          ...d.progress.fields.map(f => row(chip(({ applied: '已登记', next: '下一步', pending: '未执行' })[f.state]),
-            ' ', f.entity + '.' + f.key))),
+          d.progress.fileState === 'conflict' && row('文件与分步记录不符，请先核对外部修改。', d.progress.conflictPaths?.join('、')),
+          ...d.progress.fields.map(f => row(chip(f.state === 'next' && d.progress.fileState === 'awaiting-record' ? '待登记' :
+            ({ applied: '已登记', next: '下一步', pending: '未执行' })[f.state]),
+            ' ', f.entity + '.' + f.key, f.path && sub(f.path)))),
         h(Verification, { value: d.verification, go, busy }),
         ...d.files.map(f => block('box', f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
         ...d.evidence.map(e => block('box', e.id + ' · ' + (e.uri ?? '讨论摘录（来源未经独立核实）'),
@@ -720,8 +829,13 @@ window.__ModuleLoader__.load({
       const waiting = d.handoff.waiting, live = d.status === 'committed';
       const popup = preview || resume;
       useEffect(() => {
-        if (area.current) area.current.scrollTop = 0;
+        if (!area.current) return;
+        area.current.scrollTop = 0;
+        if (popup) area.current.querySelector('.ab-question')?.focus({ preventScroll: true });
       }, [popup]);
+      useEffect(() => {
+        if (comparison) area.current?.querySelector('[data-comparison][aria-expanded="true"]')?.focus({ preventScroll: true });
+      }, [comparison]);
       useEffect(() => {
         if (!pending || !review.current) return;
         // Keep keyboard focus off the committing button until explicitly selected.
@@ -744,7 +858,20 @@ window.__ModuleLoader__.load({
           pending.method === 'cancel' ? '已取消提案' : '已确认选择');
       };
       const cancel = pending?.method === 'cancel';
-      const back = () => { setPreview(null); setResume(null); };
+      const back = () => {
+        const entry = preview ? 'preview' : 'resume';
+        setPreview(null);
+        setResume(null);
+        if (area.current) requestAnimationFrame(() => area.current?.querySelector('[data-entry="' + entry + '"]')?.focus());
+      };
+      function compareButton(route) {
+        const expanded = Boolean(comparison) && Boolean(comparison.route) === route;
+        const label = route ? (expanded ? '收起路线对照' : '对照整条路线') :
+          (expanded ? '收起文件对照' : '对照两次登记结果');
+        return h('button', { type: 'button', className: 'ab-link', 'data-comparison': String(route),
+          'aria-expanded': expanded, disabled: busy,
+          onClick: () => expanded ? setComparison(null) : load('compare', setComparison, { route }) }, label);
+      }
       const tabButton = (id, title, name, label = title) => h('button', { type: 'button', disabled: busy,
         'aria-pressed': tab === id, 'aria-label': label, onClick: () => {
           setPending(null);
@@ -785,20 +912,21 @@ window.__ModuleLoader__.load({
             showTab('result');
           }, busy, 'ab-link')),
         adoption,
-        d.originalChoice && ['recorded', 'reverted'].includes(d.artifactStatus) &&
-          action(comparison ? '收起文件对照' : '对照两次登记结果', () =>
-            comparison ? setComparison(null) : load('compare', setComparison), busy, 'ab-link'),
+        d.originalChoice && ['committed', 'superseded'].includes(d.status) && tools(
+          compareButton(true), ['recorded', 'reverted'].includes(d.artifactStatus) && compareButton(false)),
         comparison && h(Comparison, { result: comparison }),
-        d.verification?.problem && tab !== 'result' && block('box caution',
+        d.verification?.problem && tab !== 'result' && block(d.verification.status === 'updated' ? 'box' : 'box caution',
           h('strong', {}, verificationLabel(d.verification)), '　',
           action('查看核验详情', () => { setPending(null); showTab('result'); }, busy, 'ab-link')),
         successors.length > 0 && block('trail', '后续改选', ...successors.map(s =>
           action(s.id + ' · ' + labelFor(s), () => go(s.id), busy, 'ab-link'))),
         waiting && d.originalChoice && block('box', '原路线　', choice(d.originalChoice), sub('请重新选择，或写下自己的方案。')),
-        d.branch && !d.branch.childSessionId && block('box caution', '分叉日志 ' + d.branch.id + ' · ' + d.branch.status,
-          sub('先核对会话列表。使用 /agent-beat branch ' + d.forkedFrom + ' adopt <子会话编号> 认领已创建的会话。')),
-        live && tools(d.forkedFrom && action('生成续接摘要', () => load('resume', setResume), busy, 'ab-button ab-primary'),
-          action('查看改选影响', () => load('preview', setPreview), busy, d.forkedFrom ? 'ab-button' : 'ab-button ab-primary')),
+        d.branch && !d.branch.childSessionId && h(ConversationRecovery, {
+          key: d.branch.id + d.branch.updatedAt, branch: d.branch, busy, submit }),
+        live && tools(d.forkedFrom && h('button', { type: 'button', className: 'ab-button ab-primary', 'data-entry': 'resume',
+          onClick: () => load('resume', setResume), disabled: busy }, '生成续接摘要'),
+          h('button', { type: 'button', className: d.forkedFrom ? 'ab-button' : 'ab-button ab-primary', 'data-entry': 'preview',
+            onClick: () => load('preview', setPreview), disabled: busy }, '查看改选影响')),
         live && sub(d.forkedFrom ? '先核对摘要，再决定是否发送到新对话。' : '预览将受影响的决定和文件，确认后才会回退。'));
       const reviewingDraft = pending?.method === 'confirm-draft';
       const confirmation = pending && h('div', { className: 'ab-confirm', role: 'group', tabIndex: -1, ref: review,
@@ -827,12 +955,12 @@ window.__ModuleLoader__.load({
         cancel && confirmation);
       const content = popup ? h(React.Fragment, {},
         action('‹ 返回决策', back, busy, 'ab-link'),
-        h('h2', { className: 'ab-question' }, preview ? '改选会影响什么？' : '核对续接摘要'),
+        h('h2', { className: 'ab-question', tabIndex: -1 }, preview ? '改选会影响什么？' : '核对续接摘要'),
         sub(d.id + ' · ' + d.question),
         preview && h(Impact, { preview, busy, submit, key: preview.planHash }),
         resume && (resume.choice ? block('block', sub('摘要含项目数据，请核对后再使用。可以复制到新对话。'),
           h('textarea', { className: 'ab-input', rows: 12, readOnly: true, 'aria-label': '续接摘要', value: brief(resume) }),
-          d.branch?.childSessionId && continueDraft && row(
+          d.branch?.childSessionId && d.branch.inSource && continueDraft && row(
             action('打开子会话并填入摘要', () => continueDraft(d.branch.childSessionId, resume), busy, 'ab-button ab-primary'),
             sub('仅填入空白草稿，不会自动发送或覆盖现有输入。')))
           : sub('此节点的选择已被后续事实替代，请查看当前路线。'))) :
@@ -846,7 +974,7 @@ window.__ModuleLoader__.load({
           tab === 'source' && (source?.length ? source.map((m, index) => h('div', { className: 'ab-box', key: index },
             h('strong', {}, m.role === 'user' ? '你' : '助手'), h('div', { style: { whiteSpace: 'pre-wrap' } }, m.text)))
             : sub('附近没有可显示的公开对话。')));
-      return h('section', { className: 'ab-detail', ref: area, 'aria-label': '决策详情',
+      return h('section', { className: 'ab-detail', ref: area, tabIndex: -1, 'aria-label': '决策详情',
         onKeyDown: e => {
           if (e.key !== 'Escape' || busy || e.nativeEvent?.isComposing || (!pending && !popup)) return;
           e.stopPropagation();
@@ -874,7 +1002,16 @@ window.__ModuleLoader__.load({
         const root = React.useRef(null);
         const dark = useDarkTheme(root);
         const decisions = view?.decisions ?? [];
-        const edits = useMemo(() => new Map(), [view]);
+        const edits = useMemo(() => new Map(), [view?.snapshotKey]);
+        const [jump, setJump] = useState(0);
+        const [resultId, setResultId] = useState('');
+        useEffect(() => {
+          if (jump) root.current?.querySelector('.ab-detail')?.focus({ preventScroll: true });
+        }, [jump]);
+        const recoveries = decisions.filter(d => d.branch?.inSource && !d.branch.childSessionId)
+          .map(d => ({ decisionId: d.id, label: ({ adopt: '核对子会话并认领', retry: '检查分叉失败原因',
+            resume: '继续创建子会话' })[d.branch.action] }));
+        const tasks = [...recoveries, ...(view?.work.items ?? [])];
         const tree = useMemo(() => treeRows(decisions), [decisions]);
         const titles = useMemo(() => new Map(decisions.map(item => [item.id, item.title])), [decisions]);
         const word = query.trim().toLowerCase();
@@ -890,7 +1027,9 @@ window.__ModuleLoader__.load({
         const waiting = decisions.find(item => item.handoff.waiting);
         const visible = new Set(rows.map(row => row.d.id));
         const d = rows.find(row => row.d.id === selected)?.d ??
+          rows.find(row => row.d.id === tasks[0]?.decisionId)?.d ??
           rows.find(row => row.d.handoff.waiting)?.d ??
+          rows.find(row => row.d.id === view?.work.latestId)?.d ??
           decisions.findLast(item => visible.has(item.id) && item.status === 'committed') ?? rows.at(-1)?.d;
         const position = rows.findIndex(row => row.d.id === d?.id);
         function toggleBranch(id) {
@@ -905,15 +1044,20 @@ window.__ModuleLoader__.load({
           if (!selected && !next.has(id)) choose(d.id);
           setFolded(next);
         }
-        function selectNode(id, keepOpen = false) {
+        function selectNode(id, keepOpen = false, result = '') {
           if (flight.current) return;
+          setResultId(result);
           choose(id);
-          if (!keepOpen) expand(false);
+          if (!keepOpen) {
+            expand(false);
+            setJump(value => value + 1);
+          }
           setError('');
           setNotice('');
         }
         function update(values) {
           if (flight.current) return;
+          setResultId('');
           if ('query' in values) setQuery(values.query);
           if ('file' in values) setFile(values.file);
           if ('filter' in values) setFilter(values.filter);
@@ -926,6 +1070,10 @@ window.__ModuleLoader__.load({
           if (!result?.ok) {
             const code = result?.error?.code;
             if (code?.endsWith('MIGRATION_REQUIRED')) throw Error('旧账本只读，请先运行 agent-beat migrate 查看升级说明。');
+            if (code?.endsWith('SCOPE_MISMATCH')) throw Error('路线涉及其他范围，无法在当前范围展示整组结果。');
+            if (method === 'branch' && (code?.endsWith('DSH_BRANCH_AMBIGUOUS') || code?.endsWith('DSH_BRANCH_FORK_FAILED'))) {
+              throw Object.assign(Error(result.error.message), { forkFocus: true });
+            }
             if (code?.endsWith('INTERNAL_ERROR') && method === 'branch') {
               throw Error('未收到完整的回退结果。请先刷新，核对文件、子会话和分支日志，再决定是否继续。');
             }
@@ -947,7 +1095,7 @@ window.__ModuleLoader__.load({
             if (controller.signal.aborted) return;
             setError(err.message || '操作未完成');
             if (refreshOnError) {
-              try { await snapshot(controller, view.scopeId, d?.id); }
+              try { await snapshot(controller, view.scopeId, err.forkFocus ? undefined : d?.id); }
               catch { if (!controller.signal.aborted) setView(null); }
             }
           } finally {
@@ -965,6 +1113,7 @@ window.__ModuleLoader__.load({
           }
           setUpdated(false);
           stamp.current = next.snapshotKey;
+          setResultId('');
           choose(focus ?? '');
           setQuery('');
           setFile('');
@@ -1006,21 +1155,21 @@ window.__ModuleLoader__.load({
           }, 6000);
           return () => { controller.abort(); window.clearInterval(timer); };
         }, [view, updated]);
-        function go(id, scopeId = view.scopeId) {
+        function go(id, scopeId = view.scopeId, result = '') {
           if (flight.current) return;
           if (scopeId !== view.scopeId) return reload(scopeId, id);
           setFile('');
           setFilter('');
           setFolded(new Set());
           setQuery('');
-          selectNode(id);
+          selectNode(id, false, result);
         }
         const binding = view && { scopeId: view.scopeId, expectedRevision: view.revision,
           snapshotKey: view.snapshotKey, decisionId: d?.id };
-        function load(method, display) {
+        function load(method, display, options) {
           if (stamp.current !== view.snapshotKey) return;
           run(async controller => {
-            const result = await call(method, binding, controller);
+            const result = await call(method, { ...options, ...binding }, controller);
             if (!controller.signal.aborted) display(result);
           });
         }
@@ -1081,6 +1230,7 @@ window.__ModuleLoader__.load({
             '决策、授权或补录建议有更新。请先保留未保存的输入，再刷新查看。'), ...items);
         if (!view) return body(block('empty', sub(busy ? '正在核对账本…' : '暂无可显示的决策')));
         return body(
+          decisions.length > 0 && !drawer && h(Work, { key: view.snapshotKey, current: d, work: view.work, tasks, titles, go, busy }),
           suggestions.length > 0 && drawer !== 'capture' && h('div', { className: 'ab-notice ab-between' },
             '可能遗漏了 ' + suggestions.length + ' 个取舍', action('查看建议', () => toggle('capture'), busy, 'ab-link')),
           h('div', { className: 'ab-drawer', hidden: !drawer, onKeyDown: e => {
@@ -1096,8 +1246,8 @@ window.__ModuleLoader__.load({
             sub('助手提出方案后，你可以在这里选择或改选。'),
             !drawer && action('补录一个问题', () => toggle('capture'), busy, 'ab-button')) :
             block('main', h(Routes, { view, rows, current: d, waiting, query, file, filter, update, selectNode, go, busy, open, expand, folded, toggleBranch }),
-              d ? h(Details, { key: view.snapshotKey + d.id + JSON.stringify([query, file, filter]),
-                d, submit, load, go, busy, edits, position, total: rows.length, byLine: Boolean(target),
+              d ? h(Details, { key: view.snapshotKey + d.id + JSON.stringify([query, file, filter, jump]),
+                d, submit, load, go, busy, edits, position, total: rows.length, byLine: Boolean(target) || resultId === d.id,
                 parentName: p => titles.get(p.id) ?? p.scopeId + '/' + p.id,
                 successors: decisions.filter(item => item.forkedFrom === d.id),
                 navigate: delta => selectNode(rows[position + delta].d.id),

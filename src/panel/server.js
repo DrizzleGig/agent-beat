@@ -278,10 +278,10 @@ export async function startPanel({
     }
     if (pathname === '/api/compare') {
       requireSession(req, res, auth);
-      const { id, expectedRevision } = await readJsonObject(req, 4096);
+      const { id, expectedRevision, route } = await readJsonObject(req, 4096);
       const ledger = await loadBoundLedger(binding);
       try {
-        const comparison = await compareBranch(binding.root, ledger, { id, scopeId, expectedRevision });
+        const comparison = await compareBranch(binding.root, ledger, { id, scopeId, expectedRevision, route });
         sendJson(req, res, 200, { ok: true, comparison });
       } catch (error) {
         if (!(error instanceof AgentBeatError)) throw error;

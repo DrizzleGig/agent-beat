@@ -9,7 +9,10 @@ import { planDecision } from '../../core/decisions.js';
 import { reviewRevert } from '../../core/rollback.js';
 import { readDshAnchors, previewDshBranch, recordDshCreationAnchor } from './anchors.js';
 import { readDshBranches } from './branches.js';
-import { executeDshBranch, publicConversation, validateDshAnchorInHost, validateDshChild } from './branch-action.js';
+import { adoptDshBranch, executeDshBranch, publicConversation, recoveryAction,
+  storedWorkbenchSession, validateDshAnchorInHost, validateDshChild } from './branch-action.js';
+import { activeRevert } from '../revert-link.js';
+import { workSummary } from '../../core/work.js';
 import { activeGrant } from '../../core/delegations.js';
 import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
@@ -72,17 +75,19 @@ function verificationView(artifact, current) {
   });
   const problem = current?.problem ? safeCode({ code: current.problem }) : failures.length ? 'CHECK_FAILED' : null;
   const verified = !problem && current?.verified === true;
+  const updated = problem === 'ARTIFACT_DRIFT' && current.reviewPaths?.length === 0;
   return {
-    status: problem === 'ARTIFACT_DRIFT' ? 'drift' : failures.length ? 'check-failed'
+    status: problem === 'ARTIFACT_DRIFT' && !updated ? 'drift' : failures.length ? 'check-failed' : updated ? 'updated'
       : problem === 'OUTPUT_MISMATCH' ? 'unmatched' : problem ? 'unverified' : verified ? 'verified' : 'unchecked',
     verified, problem, checkCount: checks.length, failures,
     ...(current?.history && { history: current.history }),
+    ...(current?.reviewPaths && { reviewPaths: current.reviewPaths }),
     ...((verified || problem === 'OUTPUT_MISMATCH') && current?.locations?.length
       ? { locations: current.locations } : {}),
   };
 }
 
-export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId = '', anchors, branches = [], hints = [], outputs = [] } = {}) {
+export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId = '', anchors, branches = [], hints = [], outputs = [], work } = {}) {
   const scopes = ledger.scopes.map(scope => ({ id: scope.id, title: scope.title ?? null, status: scope.status }));
   if (!scopes.some(scope => scope.id === scopeId)) fail('NO_ACTIVE_SCOPE', '不存在的范围');
   const effectiveScope = scopeId;
@@ -98,7 +103,8 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
   const latest = (ledger.delegations ?? []).filter(item => item.scopeId === effectiveScope).at(-1);
   return {
     schemaVersion: 2, sessionId, snapshotKey: bindingKey(ledger, sessionId, scopeId),
-    noticeKey: noticeKey(ledger, sessionId, scopeId, suggestions),
+    noticeKey: noticeKey(ledger, sessionId, scopeId, suggestions, branches),
+    work: work ?? workSummary(ledger, scopeId, outputs),
     suggestions: suggestions.map(item => ({
       id: item.id, paths: item.paths, reasons: item.signals.map(signal => signal.label),
       quote: item.quote, messageSeq: item.messageSeq, promptSeq: item.anchor?.eventSeq,
@@ -127,7 +133,8 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
     },
     decisions: decisions.map(decision => {
       const anchor = originFor(anchors, decision.id);
-      const branch = branches.findLast(row => row.forkDecisionId === decision.id && row.status !== 'failed');
+      const branch = decision.forkedFrom && branches.findLast(row => row.forkDecisionId === decision.id &&
+        row.decisionId === decision.forkedFrom && row.status !== 'failed' && activeRevert(ledger, row));
       const root = ledger.decisions.find(item => item.id === decision.forkedFrom);
       const artifact = [...(ledger.artifacts ?? [])].reverse().find(item =>
         item.decisionId === decision.id && item.status !== 'aborted');
@@ -148,7 +155,9 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
         obligations: obligations.filter(o => o.sourceDecision === decision.id).map(({ text, due }) => ({ text, due })),
         anchor: anchor && { sessionId: anchor.sessionId, eventSeq: anchor.eventSeq, tool: anchor.tool,
           kind: anchor.promptHash ? 'prompt' : anchor.artifactId ? 'write' : 'creation' },
-        branch: branch && { id: branch.id, status: branch.status, childSessionId: branch.childSessionId },
+        branch: branch ? { id: branch.id, status: branch.status, childSessionId: branch.childSessionId,
+          inSource: branch.parentSessionId === sessionId, action: recoveryAction(branch),
+          eventSeq: branch.parentEventSeq, updatedAt: branch.updatedAt } : undefined,
 
         paths: [...(decision.paths ?? [])],
         artifactStatus: artifact?.status ?? null,
@@ -173,10 +182,11 @@ function bindingKey(ledger, sessionId, scopeId) {
   ])).digest('hex');
 }
 
-function noticeKey(ledger, sessionId, scopeId, suggestions) {
+function noticeKey(ledger, sessionId, scopeId, suggestions, branches) {
   return createHash('sha256').update(JSON.stringify([
     bindingKey(ledger, sessionId, scopeId), activeGrant(ledger, scopeId)?.id,
     suggestions.map(item => item.id),
+    branches.filter(b => b.parentSessionId === sessionId).map(b => [b.id, b.updatedAt, b.status]),
   ])).digest('hex');
 }
 
@@ -249,8 +259,9 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   signal?.throwIfAborted?.();
   const agents = ctx.get?.('agents') ?? ctx.agents;
   const sessionId = payload?.sessionId;
-  const agent = typeof sessionId === 'string' && sessionId ? agents?.get?.(sessionId) : null;
-  const project = agent ? projectForAgent(agent) : null;
+  const live = typeof sessionId === 'string' && sessionId ? agents?.get?.(sessionId) : null;
+  const { agent, project } = live ? { agent: live, project: projectForAgent(live) }
+    : await storedWorkbenchSession(ctx, sessionId, projectForAgent) ?? {};
   if (!project?.root || (agent.session?.id && agent.session.id !== sessionId)) {
     if (method === 'snapshot') return { initialized: false, reason: !agent ? 'session-unavailable' : 'not-initialized' };
     fail('REQUEST_CHANGED', '会话或项目已变化');
@@ -261,13 +272,16 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   const scopeId = method === 'snapshot' ? payload.scopeId ?? initialScope ?? 'default' : payload.scopeId;
   if (!ledger.scopes.some(s => s.id === scopeId)) fail('NO_ACTIVE_SCOPE', '需要有效范围');
   const hints = suggestions?.list(agent.session, ledger).filter(item => item.scopeId === scopeId) ?? [];
-  if (method === 'notice') return { noticeKey: noticeKey(ledger, sessionId, scopeId, hints) };
+  if (method === 'notice') {
+    const { branches } = await readDshBranches(root, { ledger });
+    return { noticeKey: noticeKey(ledger, sessionId, scopeId, hints, branches) };
+  }
   if (method === 'snapshot') {
     const anchors = await readDshAnchors(root, { ledger });
     const { branches } = await readDshBranches(root, { ledger });
-    const { outputs } = await compileLedgerContext(root, ledger, { scopeId });
+    const { outputs, work } = await compileLedgerContext(root, ledger, { scopeId });
     return { initialized: true, ...buildWorkbenchSnapshot(ledger, {
-      sessionId, scopeId, anchors, branches, hints, outputs,
+      sessionId, scopeId, anchors, branches, hints, outputs, work,
     }) };
   }
   const { expectedRevision, decisionId: id } = payload;
@@ -303,9 +317,25 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   }
   const decision = ledger.decisions.find(d => d.id === id && d.scopeId === scopeId);
   if (!decision) fail('DECISION_NOT_FOUND', '当前范围里没有该决定');
-  if (method === 'compare') return compareBranch(root, ledger, { id, scopeId, expectedRevision });
+  if (method === 'compare') return compareBranch(root, ledger, { id, scopeId, expectedRevision, route: payload.route });
   if (method === 'preview') return branchPreview(ctx, root, agent, id, expectedRevision);
   if (method === 'branch') return branchApply(ctx, root, agent, payload, id, expectedRevision, signal);
+  if (method === 'recover-branch') {
+    const { branches } = await readDshBranches(root, { ledger });
+    const branch = branches.find(b => b.id === payload.branchId && b.parentSessionId === sessionId &&
+      b.decisionId === decision.forkedFrom && b.forkDecisionId === id && b.updatedAt === payload.updatedAt);
+    if (!branch || !activeRevert(ledger, branch) || recoveryAction(branch) !== payload.action ||
+        !['resume', 'retry', 'adopt'].includes(payload.action)) fail('REQUEST_CHANGED', '请刷新后核对分支');
+    const options = { root, agent, decisionId: branch.decisionId };
+    if (payload.action === 'adopt') {
+      const result = await adoptDshBranch(ctx, { ...options, childSessionId: payload.childSessionId });
+      return { applied: true, decisionId: id, warning: '已核验并认领子会话 ' + result.childSessionId };
+    }
+    if (payload.action === 'retry' && payload.confirmation !== 'no-child') fail('INVALID_INPUT', '请先核对会话列表');
+    const result = await executeDshBranch(ctx, { ...options, resume: true,
+      retryId: payload.action === 'retry' ? branch.id : undefined });
+    return { applied: true, decisionId: id, childSessionId: result.childSessionId };
+  }
   if (method === 'resume' || method === 'continue-draft') {
     if (method === 'continue-draft') {
       const { branches } = await readDshBranches(root, { ledger });

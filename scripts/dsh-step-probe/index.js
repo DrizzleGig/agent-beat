@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 export function apply(ctx) {
   const root = process.env.AGENT_BEAT_STEP_TEST_ROOT;
   if (!root || resolve(root) !== process.cwd() || !basename(root).startsWith('agent-beat-dsh-steps-')) return;
-  const target = exec => exec.name === 'write' && exec.arguments?.file_path === 'report.md';
+  const target = exec => exec.name === 'write' && ['report.md', 'outline.md'].includes(exec.arguments?.file_path);
   const stop = (exec, phase) => {
     if (!target(exec) || phase !== process.env.AGENT_BEAT_STEP_STOP) return;
     const entry = realpathSync(fileURLToPath(import.meta.resolve('agent-beat')));

@@ -3,22 +3,27 @@
 import { createHash } from 'node:crypto';
 import { AgentBeatError, fail } from './errors.js';
 import { nowIso } from './ids.js';
-import { DECISION_CONFIRMERS, LOCAL_CONFIRMERS, validateTimeline } from './timeline.js';
+import { DECISION_CONFIRMERS, LOCAL_CONFIRMERS, MULTI_STEPS_SCHEMA_VERSION, validateTimeline } from './timeline.js';
 
 export const SCHEMA_VERSION = 4;
 export const STEPS_SCHEMA_VERSION = 5;
+export { MULTI_STEPS_SCHEMA_VERSION };
 
 // Early development builds stored steps in v4. They must be readable for
 // inspection and migration, but an old writer can still finalize them as a group.
-export function migrationTarget(ledger, steps = false) {
+export function migrationTarget(ledger, steps = false, multiSteps = false) {
+  if (multiSteps || ledger.schemaVersion === MULTI_STEPS_SCHEMA_VERSION) return MULTI_STEPS_SCHEMA_VERSION;
   if (steps || ledger.schemaVersion === STEPS_SCHEMA_VERSION ||
       (Array.isArray(ledger.artifacts) && ledger.artifacts.some(a => a?.steps !== undefined))) return STEPS_SCHEMA_VERSION;
   return SCHEMA_VERSION;
 }
 
-export function assertCurrentLedger(ledger, { steps = false } = {}) {
-  const target = migrationTarget(ledger, steps);
+export function assertCurrentLedger(ledger, { steps = false, multiSteps = false } = {}) {
+  const target = migrationTarget(ledger, steps, multiSteps);
   if (ledger.schemaVersion === target) return;
+  if (target === MULTI_STEPS_SCHEMA_VERSION) {
+    fail('MIGRATION_REQUIRED', '跨文件分步需要 v6 账本。请停用旧写入器，运行 agent-beat migrate --multi-steps 查看升级预览');
+  }
   fail('MIGRATION_REQUIRED', target === STEPS_SCHEMA_VERSION
     ? '分步执行需要 v5 账本。请停用旧写入器，运行 agent-beat migrate --steps 查看升级预览'
     : '旧格式的 agent-beat 账本只读，请先运行 agent-beat migrate 查看升级预览');
@@ -434,8 +439,8 @@ export function validateLedger(data, { verifyHash = true } = {}) {
 
 function checkLedger(data, verifyHash) {
   if (!isPlainObject(data)) fail('LEDGER_CORRUPT', 'ledger 必须是对象');
-  if (![1, 2, 3, SCHEMA_VERSION, STEPS_SCHEMA_VERSION].includes(data.schemaVersion)) {
-    fail('LEDGER_CORRUPT', `不支持的 schemaVersion：${data.schemaVersion}（最高支持 ${STEPS_SCHEMA_VERSION}）`);
+  if (![1, 2, 3, SCHEMA_VERSION, STEPS_SCHEMA_VERSION, MULTI_STEPS_SCHEMA_VERSION].includes(data.schemaVersion)) {
+    fail('LEDGER_CORRUPT', `不支持的 schemaVersion：${data.schemaVersion}（最高支持 ${MULTI_STEPS_SCHEMA_VERSION}）`);
   }
   if (!Number.isSafeInteger(data.revision) || data.revision < 0) fail('LEDGER_CORRUPT', 'revision 必须是非负整数');
   if (!isPlainObject(data.project)) fail('LEDGER_CORRUPT', 'project 必须是对象');

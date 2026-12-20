@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { doctor, ledgerDir, lockPath, readLedger, revokeAuto } from '../src/core/index.js';
+import { doctor, ledgerDir, lockPath, planDecision, readLedger, revokeAuto } from '../src/core/index.js';
 import { recoverProject } from '../src/core/ledger.js';
 import { reviewRevert } from '../src/core/rollback.js';
-import { after, original, pair } from '../scripts/fixture.js';
+import { after, answer, op, original, pair, setup } from '../scripts/fixture.js';
+import { enableSteps, final, first, multiPlan, original as report, outline, path, revised, setting } from '../scripts/step-fixture.js';
 
 async function crash(root, stage, count) {
   const module = new URL('../src/core/rollback.js', import.meta.url);
@@ -55,6 +56,32 @@ for (const [stage, count, committed = false] of [
     assert.equal((await doctor(root)).ok, true);
   });
 }
+
+test('an interrupted v6 rollback restores the full A, B, A result and all receipts before a fresh preview', async t => {
+  const root = await setup(t);
+  await enableSteps(root, { multiSteps: true });
+  const a = join(root, path), b = join(root, outline);
+  await writeFile(a, report);
+  await writeFile(b, setting);
+  const { decision: { id } } = await planDecision(root, multiPlan);
+  await answer(root, id);
+  await op(root, id, 'prepare-steps');
+  for (const [file, content] of [[a, first], [b, revised], [a, final]]) {
+    await writeFile(file, content);
+    await op(root, id, 'record');
+  }
+  const before = await readLedger(root);
+  await crash(root, 'replaced-unlogged', 1);
+  await assert.rejects(readLedger(root), { code: 'RECOVERY_REQUIRED' });
+  assert.equal((await recoverProject(root)).outcome, 'restored');
+  assert.equal((await recoverProject(root)).outcome, 'clean');
+  assert.deepEqual(await readLedger(root), before);
+  assert.equal(await readFile(a, 'utf8'), final);
+  assert.equal(await readFile(b, 'utf8'), revised);
+  await reviewRevert(root, { id }, () => true);
+  assert.equal(await readFile(a, 'utf8'), report);
+  assert.equal(await readFile(b, 'utf8'), setting);
+});
 
 test('unknown bytes quarantine the entire group before recovery touches any file', async t => {
   const { root } = await pair(t);

@@ -1,3 +1,9 @@
+const extensions = ['md', 'txt', 'js', 'ts', 'json', 'py', 'sql', 'csv', 'yaml'];
+export function sampleExtension(ext = 'md') {
+  if (!extensions.includes(ext)) throw new Error('Invalid choice.ext. Expected one of ' + extensions.join(', '));
+  return ext;
+}
+
 // Validate the whole split before replay. A declaration describes provenance,
 // it cannot establish that a reviewer was actually independent.
 export function reviewedTasks(input, split) {
@@ -20,6 +26,7 @@ export function reviewedTasks(input, split) {
         typeof choice.from === 'string' && typeof choice.to === 'string' && choice.from !== choice.to &&
         (choice.outcome === undefined || typeof choice.outcome === 'string') &&
         (choice.prompts === undefined || (Number.isSafeInteger(choice.prompts) && choice.prompts >= 0)));
+      sampleExtension(choice.ext);
       ids.add(choice.id);
       if (task.split !== split) continue;
       samples.push(choice);

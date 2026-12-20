@@ -68,7 +68,7 @@ function runClaude(command, args, { cwd, env }) {
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const timer = setTimeout(() => { child.kill(); rejectRun(new Error('Claude paired trial timed out')); }, 120000);
     child.on('error', error => { clearTimeout(timer); rejectRun(error); });
-    child.on('exit', status => { clearTimeout(timer); resolveRun({ status, stdout, stderr }); });
+    child.on('close', status => { clearTimeout(timer); resolveRun({ status, stdout, stderr }); });
   });
 }
 async function listJsonl(dir, base = dir, out = []) {
@@ -155,15 +155,10 @@ async function main() {
 
     const session = {
       id: sourceSessionId, host: 'claude-code', cwd: root,
-      messages: [
-        { id: 'm1', role: 'user', text: FIRST_TOKEN },
-        { id: 'm2', role: 'assistant', text: 'PAIRED_FIRST_ACK' },
-        { id: 'm3', role: 'user', text: SECOND_TOKEN },
-      ],
     };
     let confirmPlan = null;
     const result = await executePairedRollbackCli(root, {
-      host: 'claude-code', decisionId: id, session, atMessageId: 'm3',
+      host: 'claude-code', decisionId: id, session, atMessageId: 'latest',
       prompt: SECOND_TOKEN, executable: CLAUDE_BIN, cwd: root, env, model: MODEL, bare: true,
       confirm: async plan => { confirmPlan = plan; return true; },
     });
@@ -184,6 +179,7 @@ async function main() {
       firstCliExited: first.status === 0 && firstJson?.session_id === sourceSessionId,
       confirmationSawForkLatest: confirmPlan?.conversation?.mode === 'fork-latest',
       pairedResultOk: result.ok === true,
+      evidenceBound: result.conversation?.evidenceVerified === true && record?.cliBoundary?.length === 64,
       pairedApplied: result.applied === true && result.fileApplied === true,
       completedJournal: result.journalStatus === 'completed' && record?.status === 'completed',
       childIdParsed: typeof result.conversation?.childSessionId === 'string' &&
@@ -210,14 +206,9 @@ async function main() {
     const sourceBefore2 = sourceFile2 ? await readFile(sourceFile2.full) : null;
     let captured = null;
     const lostResult = await executePairedRollbackCli(secondPair.root, {
-      host: 'claude-code', decisionId: secondPair.id, atMessageId: 'm3',
+      host: 'claude-code', decisionId: secondPair.id, atMessageId: 'latest',
       session: {
         id: sourceSessionId2, host: 'claude-code', cwd: secondPair.root,
-        messages: [
-          { id: 'm1', role: 'user', text: FIRST_TOKEN },
-          { id: 'm2', role: 'assistant', text: 'PAIRED_FIRST_ACK' },
-          { id: 'm3', role: 'user', text: SECOND_TOKEN },
-        ],
       },
       prompt: SECOND_TOKEN, executable: CLAUDE_BIN, cwd: secondPair.root, env, model: MODEL, bare: true,
       confirm: async () => true,
@@ -236,7 +227,7 @@ async function main() {
     if (adoptedChildKnown && lostResult.rollbackId) {
       try {
         adopted = await adoptPairedRollbackConversation(secondPair.root, lostResult.rollbackId, {
-          childSessionId: adoptedChild,
+          childSessionId: adoptedChild, env, executable: CLAUDE_BIN,
         });
       } catch {}
     }
@@ -273,14 +264,9 @@ async function main() {
     await writeFile(crashInputPath, JSON.stringify({
       root: thirdPair.root, capturedFile: capturedPath,
       options: {
-        host: 'claude-code', decisionId: thirdPair.id, atMessageId: 'm3',
+        host: 'claude-code', decisionId: thirdPair.id, atMessageId: 'latest',
         session: {
           id: sourceSessionId3, host: 'claude-code', cwd: thirdPair.root,
-          messages: [
-            { id: 'm1', role: 'user', text: FIRST_TOKEN },
-            { id: 'm2', role: 'assistant', text: 'PAIRED_FIRST_ACK' },
-            { id: 'm3', role: 'user', text: SECOND_TOKEN },
-          ],
         },
         prompt: SECOND_TOKEN, executable: CLAUDE_BIN, cwd: thirdPair.root, env, model: MODEL, bare: true,
       },
@@ -310,7 +296,7 @@ async function main() {
     if (crashChildKnown && crashPending) {
       try {
         crashAdopted = await adoptPairedRollbackConversation(thirdPair.root, crashPending.id, {
-          childSessionId: crashChild,
+          childSessionId: crashChild, env, executable: CLAUDE_BIN,
         });
       } catch {}
     }
@@ -347,14 +333,9 @@ async function main() {
     await writeFile(externalInputPath, JSON.stringify({
       root: fourthPair.root, capturedFile: externalCapturedPath,
       options: {
-        host: 'claude-code', decisionId: fourthPair.id, atMessageId: 'm3',
+        host: 'claude-code', decisionId: fourthPair.id, atMessageId: 'latest',
         session: {
           id: sourceSessionId4, host: 'claude-code', cwd: fourthPair.root,
-          messages: [
-            { id: 'm1', role: 'user', text: FIRST_TOKEN },
-            { id: 'm2', role: 'assistant', text: 'PAIRED_FIRST_ACK' },
-            { id: 'm3', role: 'user', text: SECOND_TOKEN },
-          ],
         },
         prompt: SECOND_TOKEN, executable: CLAUDE_BIN, cwd: fourthPair.root, env, model: MODEL, bare: true,
       },
@@ -413,7 +394,7 @@ async function main() {
     if (externalChildKnown && externalPending) {
       try {
         externalAdopted = await adoptPairedRollbackConversation(fourthPair.root, externalPending.id, {
-          childSessionId: externalChildId,
+          childSessionId: externalChildId, env, executable: CLAUDE_BIN,
         });
       } catch {}
     }
