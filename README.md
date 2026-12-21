@@ -1,12 +1,57 @@
 # agent-beat
 
-**Keep control of choices that change the outcome.** Review the question, alternatives, recommendation, evidence and actual result. Follow a file or a fact back to the responsible decision, choose differently and continue on a new branch.
+[简体中文](README.zh-CN.md) · [Try it](#try-it) · [MCP](#use-from-an-mcp-client) · [Codex & Claude Code](#claude-code-and-codex-host-status) · [Upgrade guide](#upgrading-to-100) · [MIT](LICENSE)
+
+**Trace a file change back to an AI agent’s decision. Pick a different option and compare the results.**
+
+A sales report passes its total check. It still loses a product. The agent treated `00127` and `127` as the same number. With agent-beat, you can find the recorded choice behind `report.json`, review what a change would undo, and try text IDs on a new branch.
+
+![Illustrated CLI example. Numeric IDs produce one row of 100 units. Keeping the original IDs yields two rows of 40 and 60. Both choices remain in the local history.](.github/media/fork-en.gif)
+
+## Try it
+
+Run the [sales report example](examples/fork-demo.js) from a fresh checkout in an interactive terminal. You need Git and Node.js 20+ with npm. The demo uses a temporary directory and a scripted writer. It needs no dependency install, model or API key.
+
+```sh
+git clone https://github.com/DrizzleGig/agent-beat.git
+cd agent-beat
+npm run demo:fork
+```
+
+The prompts are in Chinese. Enter each answer separately in **this demo only**.
+
+| Enter | What to look for |
+| --- | --- |
+| `auto` | Allow the demo to pick the recommended rule. The two IDs merge into one row of 100. |
+| `revert d-0001` | After reviewing the preview, restore the original report and open a new choice. |
+| `2` then `yes` | Keep the IDs as text. Check the two rows, `00127 × 40` and `127 × 60`, and the original branch in the history. |
+
+The demo removes its temporary project on exit. To explore a related read-only example, open [src/panel/tree.html](src/panel/tree.html) **locally** in a browser and filter by `report.json`. The snapshot has four nodes, so its IDs differ from the CLI example.
+
+## Use it with your agent
+
+| What you want to do | Where to start |
+| --- | --- |
+| Review a proposed change and its evidence | [Local panel](#live-panel-decision-confirmation-read-only-views-and-controlled-revert) or [CLI](#work-in-a-project) |
+| Let an agent propose options and look up earlier decisions | [MCP server](#use-from-an-mcp-client) and [Skill](skills/agent-beat/SKILL.md) |
+| Check supported file edits before a write | [Codex CLI and Claude Code hooks](#claude-code-and-codex-host-status) or [DSH](#dsh-host-adapter-experimental) |
+| Change a choice after seeing the result | [Preview the impact](#find-the-next-action), [resume](#resume-a-changed-choice) and [compare routes](#compare-complete-routes) |
+
+For the CLI, run `npm install -g agent-beat@1.0.0`. If you already have a ledger, [review the upgrade steps](#upgrading-to-100) first. For development or MCP setup from a checkout, run `npm ci`.
+
+**What gets recorded?** The local ledger stores explicit choices, evidence and registered file changes. Keep `.agent-beat/` private and out of Git because it can contain full files. Hooks only see supported operations sent by the host. A branch preserves decision history in one working directory. Reverting files cannot undo external actions. [Data and limits](#data-and-limits)
+
+If you found this useful, [star the project](https://github.com/DrizzleGig/agent-beat) to find it again. If your workflow got stuck, [tell us which step and host you used](https://github.com/DrizzleGig/agent-beat/issues/new). Please leave out tokens, private paths and file contents.
+
+## More examples
+
+From the checkout, `npm run demo` walks you through a manual decision about a database driver. Choose a number or `C` for a custom answer and confirm with `yes`. Run `npm run demo:auto` and enter `auto` to see how a limited grant applies to that choice. Both examples use temporary projects.
 
 [1.0.0 版本说明与升级指南](docs/v1.0.0.md) · [分步执行与结果对照](docs/execution-and-results.md) · [0.9.0 按行追溯与决策发现](docs/v0.9-development.md) · [写入检查与产物核验](docs/write-review.md) · [0.7.0 决策树交互与截图](docs/phase-11-workbench.md) · [中文使用与实现说明](docs/phase-10-decision-review.md) · [开源项目调研](docs/open-source-research.md) · [Development plan](docs/development-plan.md)
 
 ## Upgrading to 1.0.0
 
-Use Node.js 20 or later. Stop the old writers and back up the project, including Git state and `.agent-beat`. Update the CLI, MCP server, hooks, panel and DSH bundle together. For a local build, install the tarball into an isolated directory. Once published, install with `npm install -g agent-beat@1.0.0`.
+Use Node.js 20 or later. Stop the old writers and back up the project, including Git state and `.agent-beat`. Update the CLI, MCP server, hooks, panel and DSH bundle together. For a local build, install the tarball into an isolated directory. For the published package, install with `npm install -g agent-beat@1.0.0`.
 
 All five executables accept `--version --json` to identify their loaded entry and manifest. Check the actual commands used by each host. Restart existing processes and verify the MCP handshake, panel startup message and DSH `/agent-beat help`.
 
@@ -70,20 +115,6 @@ Choose a mode in the DSH workbench or authenticated local panel. A mode switch d
 agent-beat is an independent open-source project inspired by [novel-beat](https://github.com/DrizzleGig/dsh-novel-beat). It has its own code, data, tests and release cycle. It runs without access to that project or its data.
 
 [回退与改选](docs/phase-1b-report.md) · [MCP、Skill 与上下文编译](docs/phase-1c-report.md) · [实时面板与宿主试用](docs/phase-1d-report.md) · [DSH 宿主硬闸（隔离验证）](docs/phase-2-dsh-host.md) · [DSH 0.3 兼容、apply_patch 与会话锚点](docs/phase-3-dsh-session-anchors.md) · [DSH 分支执行与配对](docs/phase-3b-dsh-branch-execution.md) · [MCP 创建锚点、边界与面板写入](docs/phase-3c-anchors-boundaries-panel-writes.md) · [Git 取证与 Codex 计划审计](docs/phase-3d-git-forensics-and-codex-plan-audit.md) · [主流 Agent 对话回退矩阵](docs/host-conversation-rollback-matrix.md) · [离线示例](src/panel/tree.html) · [自动模式与决策树](docs/decision-tree.md) · [开发方案](docs/development-plan.md) · [开源项目对照](docs/open-source-research.md) · [架构](docs/architecture.md)
-
-## Try it
-
-Requires Node.js 20 or newer. From the checkout run `npm ci`, then use a local interactive terminal to run an example. Each example creates a disposable project.
-
-```powershell
-npm run demo
-npm run demo:auto
-npm run demo:fork
-```
-
-The first example offers two alternatives and a custom answer. The second shows the exact scope of an optional delegation. Type `auto` to grant it in the example. The output traces the selected fact back to its decision and grant. Choose a number or `C` for a custom answer during manual review. Press Enter to defer or use `X` to cancel a proposal. A second prompt asks for `yes` before saving.
-
-The third example groups sales by product ID. Enter `auto`, review the incorrect grouping, type `revert d-0001` to restore the original report, then enter `2` and `yes`. The new route keeps `00127` and `127` separate. Both routes are visible even though the workspace has only one active version. Open the [read-only example](src/panel/tree.html) directly in a browser for a related four-node scenario.
 
 ## Use from an MCP client
 

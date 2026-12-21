@@ -5,14 +5,20 @@ import { join } from 'node:path';
 import { main } from '../src/cli/main.js';
 import { getDecision, initLedger, planDecision } from '../src/core/index.js';
 
+// Content decisions describe the exact edit. Keep the expected reports
+// independent of the grouping code so verify can catch a wrong result.
+const before = '{"title":"用户原有的标题"}\r\n';
 const options = [
-  ['a', '按整数合并', 'integer', '相同数字值只保留一行', '前导零可能有业务意义'],
-  ['b', '保留原始文本', 'text', '不同原始编号分别统计', '需要确认上游编号格式一致'],
-].map(([id, label, to, outcome, risk]) => ({
+  ['a', '按整数合并', [{ sku: '127', amount: 100 }], '相同数字值只保留一行', '前导零可能有业务意义'],
+  ['b', '保留原始文本', [{ sku: '00127', amount: 40 }, { sku: '127', amount: 60 }], '不同原始编号分别统计', '需要确认上游编号格式一致'],
+].map(([id, label, rows, outcome, risk]) => ({
   id, label, action: label, recommended: id === 'a',
   recommendationReason: id === 'a' ? '样例中所有编号都由数字组成' : null,
   outcomes: [outcome], risks: [risk], costs: ['重算汇总表'], informationGain: ['核对总量与行数'],
-  changes: [{ entity: 'sales', key: 'productId', from: 'unset', to, evidenceId: 'orders' }],
+  changes: [{
+    entity: 'sales', key: 'productId', from: before,
+    to: JSON.stringify({ ...JSON.parse(before), rows, total: 100 }), evidenceId: 'orders',
+  }],
 }));
 
 async function demo(root) {
@@ -23,7 +29,6 @@ async function demo(root) {
   const path = 'report.json';
   const paths = [path];
   const file = join(root, path);
-  const before = '{"title":"用户原有的标题"}\r\n';
   await initLedger({ root, name: '商品编号 · 临时项目' });
   await writeFile(file, before);
   const orders = [['00127', 40], ['127', 60]];
