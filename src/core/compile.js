@@ -135,6 +135,7 @@ export async function compileLedgerContext(root, ledger, { scopeId = 'default' }
     try {
       const { outputs } = await verifyOutputs(root, decision, artifact);
       if (outputs.locations) output.locations = outputs.locations;
+      output.coverage = outputs.coverage;
       output.status = 'verified';
       output.verified = true;
     } catch (error) {

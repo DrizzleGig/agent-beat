@@ -14,7 +14,7 @@ Native DSH tools follow the active session directory. A stdio MCP server is boun
 ## When to check and propose
 
 - **Check `beat_status`** at the start of a task, before proposing, after a write or error, after the user changes their mind, and before resuming in a new conversation. Use it to poll. Do not poll with `beat_next`.
-- **Check `beat_compile`** when starting a new conversation or continuing a fork. It returns current facts, open obligations, pending questions and output states. Only `verified: true` means the current files and checks passed; `recorded` only means a registration exists.
+- **Check `beat_compile`** when starting a new conversation or continuing a fork. It returns current facts, open obligations, pending questions and output states. A fact records a selected goal. `verified: true` covers file snapshots, evidence and any configured checks. Inspect `coverage` in both `beat_compile` and `beat_verify`. If `needsReview` is true, report the unlocated goal and compare the actual files with the choice before claiming completion. Even an exact text location cannot establish runtime behavior. On older clients with no coverage, report only what you can substantiate.
 - **Read `work.items` when available.** Start with the first item for the selected scope. Resolve external conflicts before recording an existing change. Check `outputs[].progress` before acting. Navigation and preview confer no permission. When explaining a proposed fork, summarize `beat_revert`'s `impact` and identify any files it would remove.
 - **Resume ordered edits** only when the local user has enabled v5 or v6 and `beat_compile` shows `outputs[].progress`. Reuse the operation ID. In `current`, gate and apply only the field marked `next` at its `path`. The same path may appear again later. In `awaiting-record`, record the existing bytes without writing again. In `conflict`, stop and preserve all files. Recheck progress after each record. Keep the original `expectedRevision` for retries. Older writers must stay stopped.
 - **Propose with `beat_plan`** before selecting between meaningful outcomes. Ask what would be different if another reasonable choice were used. Examples include preserving leading zeros, choosing an audience, interpreting missing values, changing compatibility, sharing data or assuming a budget. Reads, formatting and repeated execution of an already decided plan usually need no new decision. One scope has at most one open question.
@@ -74,6 +74,7 @@ Success results include `revision`. Errors from a known tool, including argument
 - If a request disappears or the card changes (`REQUEST_CHANGED`, `REQUEST_EXPIRED`), call `beat_next` again for a fresh card. Do not reuse an old option or revision.
 - On a new conversation, read `beat_compile` first. It gives effective facts, open obligations, pending questions and outputs. It does not contain the old chat, raw snapshots, tokens, absolute root paths or unselected alternatives.
 - Continue from the facts and obligations it lists. Do not assume the model remembers prior reasoning.
+- In 1.1.0 the user can complete, waive or reopen an obligation in the panel, DSH or an interactive terminal. Recheck `beat_compile` after a change. A closed obligation alone does not verify an output. Never simulate a human confirmation.
 
 ## Handling refusals and failures
 

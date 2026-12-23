@@ -1,8 +1,10 @@
 # agent-beat
 
-[简体中文](README.zh-CN.md) · [Try it](#try-it) · [MCP](#use-from-an-mcp-client) · [Codex & Claude Code](#claude-code-and-codex-host-status) · [Upgrade guide](#upgrading-to-100) · [MIT](LICENSE)
+[简体中文](README.zh-CN.md) · [Try it](#try-it) · [MCP](#use-from-an-mcp-client) · [Codex & Claude Code](#claude-code-and-codex-host-status) · [Upgrade guide](#upgrading-to-110) · [MIT](LICENSE)
 
 **Trace a file change back to an AI agent’s decision. Pick a different option and compare the results.**
+
+The [1.1.0 release](docs/v1.1.0.md) adds a guided proposal editor, preview and inline confirmation. Complete, waive with a reason or reopen tasks from the panel, DSH workbench or interactive terminal. The [1.0.1 coverage guidance](docs/v1.0.1.md) still applies. When `coverage.needsReview` is true, compare the actual edit to the selected goal before declaring it complete.
 
 A sales report passes its total check. It still loses a product. The agent treated `00127` and `127` as the same number. With agent-beat, you can find the recorded choice behind `report.json`, review what a change would undo, and try text IDs on a new branch.
 
@@ -37,7 +39,7 @@ The demo removes its temporary project on exit. To explore a related read-only e
 | Check supported file edits before a write | [Codex CLI and Claude Code hooks](#claude-code-and-codex-host-status) or [DSH](#dsh-host-adapter-experimental) |
 | Change a choice after seeing the result | [Preview the impact](#find-the-next-action), [resume](#resume-a-changed-choice) and [compare routes](#compare-complete-routes) |
 
-For the CLI, run `npm install -g agent-beat@1.0.0`. If you already have a ledger, [review the upgrade steps](#upgrading-to-100) first. For development or MCP setup from a checkout, run `npm ci`.
+For the CLI, run `npm install -g agent-beat@1.1.0`. If you already have a ledger, [review the upgrade steps](#upgrading-to-110) first. For development or MCP setup from a checkout, run `npm ci`.
 
 **What gets recorded?** The local ledger stores explicit choices, evidence and registered file changes. Keep `.agent-beat/` private and out of Git because it can contain full files. Hooks only see supported operations sent by the host. A branch preserves decision history in one working directory. Reverting files cannot undo external actions. [Data and limits](#data-and-limits)
 
@@ -49,9 +51,9 @@ From the checkout, `npm run demo` walks you through a manual decision about a da
 
 [1.0.0 版本说明与升级指南](docs/v1.0.0.md) · [分步执行与结果对照](docs/execution-and-results.md) · [0.9.0 按行追溯与决策发现](docs/v0.9-development.md) · [写入检查与产物核验](docs/write-review.md) · [0.7.0 决策树交互与截图](docs/phase-11-workbench.md) · [中文使用与实现说明](docs/phase-10-decision-review.md) · [开源项目调研](docs/open-source-research.md) · [Development plan](docs/development-plan.md)
 
-## Upgrading to 1.0.0
+## Upgrading to 1.1.0
 
-Use Node.js 20 or later. Stop the old writers and back up the project, including Git state and `.agent-beat`. Update the CLI, MCP server, hooks, panel and DSH bundle together. For a local build, install the tarball into an isolated directory. For the published package, install with `npm install -g agent-beat@1.0.0`.
+Use Node.js 20 or later. Stop the old writers and back up the project, including Git state and `.agent-beat`. Update the CLI, MCP server, hooks, panel and DSH bundle together. For a local build, install the tarball into an isolated directory. For the published package, install with `npm install -g agent-beat@1.1.0`.
 
 All five executables accept `--version --json` to identify their loaded entry and manifest. Check the actual commands used by each host. Restart existing processes and verify the MCP handshake, panel startup message and DSH `/agent-beat help`.
 

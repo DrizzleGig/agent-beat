@@ -2,6 +2,7 @@
 // create decision, save/confirm an author custom answer, cancel, grant bounded
 // auto-choice and revoke it. Uses a disposable project and browser profile.
 import { spawn } from 'node:child_process';
+import { closeTestPage } from './close-test-page.js';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -173,6 +174,7 @@ try {
       input === document.activeElement && input.selectionStart === 2 && input.selectionEnd === 4;
   })()`);
   checks.draftAfterSearch = await evaluate(`(() => {
+    if (document.getElementById('route-body').hidden) document.getElementById('route-toggle').click();
     const search = document.getElementById('search');
     search.focus();
     for (const value of ['无匹配结果', '']) {
@@ -218,8 +220,14 @@ try {
     if (confirmReady) break;
     await delay(100);
   }
-  if (confirmReady) await evaluate(`window.prompt = () => 'decide d-0001 draft'; true`);
   const confirmClicked = confirmReady && await clickButton('确认当前草稿', "document.getElementById('detail')");
+  if (confirmClicked) await evaluate(`(() => {
+    const field = document.getElementById('decision-phrase');
+    field.value = 'decide d-0001 draft';
+    field.dispatchEvent(new Event('input'));
+    document.getElementById('decision-submit').click();
+    return true;
+  })()`);
   const committedLedger = await waitLedger(ledger => ledger.decisions[0]?.status === 'committed');
   checks.customDraftConfirmedViaUi = confirmClicked === true && committedLedger?.decisions[0]?.chosen?.customText === '采用第三条路' &&
     committedLedger.decisions[0].chosen.changes[0]?.to === 3 &&
@@ -284,11 +292,22 @@ try {
     ],
   };
   await evaluate(`(() => {
+    document.getElementById('new-plan').click();
+    document.getElementById('advanced-mode').click();
     document.getElementById('create-json').value = ${JSON.stringify(JSON.stringify(autoPlan, null, 2))};
-    window.prompt = () => 'plan ${afterGrantRevision}';
+    document.getElementById('plan-next').click();
     return true;
   })()`);
-  const createClicked = await clickButton('创建决定');
+  for (let i = 0; i < 100 && !await evaluate("!!document.getElementById('plan-phrase')"); i++) await delay(100);
+  checks.autoPreview = await evaluate(`(() => {
+    const field = document.getElementById('plan-phrase');
+    if (!field || !document.getElementById('create-btn').disabled ||
+        !document.getElementById('plan-review').innerText.includes('直接采用推荐方案')) return false;
+    field.value = 'plan ${afterGrantRevision}';
+    field.dispatchEvent(new Event('input'));
+    return true;
+  })()`);
+  const createClicked = await clickButton('创建并采用推荐方案');
   const autoLedger = await waitLedger(ledger => ledger.decisions.some(item =>
     item.title === '面板自动选择测试' && item.status === 'committed' && item.resolvedBy === 'policy'));
   const autoDecision = autoLedger?.decisions.find(item => item.title === '面板自动选择测试');
@@ -337,11 +356,83 @@ try {
   }
   checks.autoStateRefreshed = autoGone === true;
 
+// 6. The guided discussion flow works without editing JSON or typing a command.
+  const waitPage = async expression => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await evaluate(expression)) return;
+      await delay(100);
+    }
+    throw new Error('Page did not reach ' + expression);
+  };
+  const pendingId = waitingChoice.decision.id;
+  await evaluate("document.querySelector('#new-plan').click(); true");
+  checks.pendingNotice = await evaluate("document.querySelector('#plan-blocker').innerText.includes('等待人工确认')");
+  await evaluate(`document.querySelector('#plan-blocker button').click();
+    window.prompt = () => 'cancel ${pendingId}'; true`);
+  await clickButton('取消提案', "document.getElementById('detail')");
+  const cancelled = await waitLedger(l => l.decisions.find(d => d.id === pendingId)?.status === 'cancelled');
+  if (!cancelled || !await waitStamp(cancelled.revision)) throw new Error('Pending choice was not cleared');
+  const beforeProposal = cancelled.revision;
+  await evaluate(`(() => {
+    const put = (selector, text) => {
+      const el = document.querySelector(selector);
+      el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    document.querySelector('#new-plan').click();
+    put('#plan-question', '目标读者是谁？');
+    put('#plan-quote', '请让新用户也能读懂。');
+    document.querySelector('#plan-next').click();
+    const a = '.variant[data-id=a] ', b = '.variant[data-id=b] ';
+    put(a + '[data-name=name]', '面向新用户');
+    put(b + '[data-name=name]', '面向开发者');
+    put(b + '[data-name=reason]', '保持现状');
+    document.querySelector(a + '.add-todo').click();
+    put(a + '[data-name=todo]', '检查首次使用引导');
+    document.querySelector('#plan-next').click();
+    return true;
+  })()`);
+  await waitPage("!document.querySelector('#plan-review').hidden");
+  checks.guidedPreview = await evaluate(`document.querySelector('#plan-review').innerText.includes('检查首次使用引导')
+    && !document.querySelector('#plan-phrase')`) && (await readLedger(root)).revision === beforeProposal;
+  await evaluate("document.querySelector('#create-btn').click(); true");
+  await waitPage("document.querySelector('#detail').innerText.includes('目标读者是谁？')");
+  const proposed = (await readLedger(root)).decisions.at(-1);
+  checks.guidedCreation = proposed.status === 'proposed' && proposed.question === '目标读者是谁？';
+  await evaluate("document.querySelector('#detail .card .choose button').click(); true");
+  await waitPage("!!document.querySelector('#decision-submit:enabled')");
+  checks.ordinaryReview = await evaluate("!document.querySelector('#decision-phrase')") &&
+    (await readLedger(root)).revision === beforeProposal + 1;
+  await evaluate("const confirmButton = document.querySelector('#decision-submit'); confirmButton.click(); confirmButton.click(); true");
+  await waitPage("!!document.querySelector('#detail .task-row')");
+  const selected = await readLedger(root);
+  const tasks = selected.obligations.filter(o => o.sourceDecision === proposed.id);
+  checks.singleCommit = selected.revision === beforeProposal + 2 && tasks.length === 1 && tasks[0].status === 'open';
+  const taskRoot = "document.querySelector('#detail .tasks')";
+  await clickButton('标记完成', taskRoot);
+  await waitPage(taskRoot + ".innerText.includes('重新打开')");
+  const status = async () => (await readLedger(root)).obligations.find(o => o.id === tasks[0].id)?.status;
+  checks.taskDone = await status() === 'done';
+  await clickButton('重新打开', taskRoot);
+  await waitPage(taskRoot + ".innerText.includes('标记完成')");
+  checks.taskReopen = await status() === 'open';
+  await clickButton('免除', taskRoot);
+  checks.reasonRequired = await evaluate("document.querySelector('.task-note .primary').disabled");
+  await evaluate(`(() => {
+    const input = document.querySelector('.task-note input');
+    input.value = '已合并到入门测试';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('.task-note .primary').click();
+    return true;
+  })()`);
+  await waitPage(taskRoot + ".innerText.includes('已免除')");
+  checks.taskWaived = await status() === 'waived' &&
+    await evaluate("document.querySelector('.task-log').textContent.includes('已合并到入门测试')");
+
   const ok = Object.values(checks).every(Boolean);
   process.stdout.write(`${JSON.stringify({ ok, checks, autoDecisionId: autoDecision?.id ?? null }, null, 2)}\n`);
   if (!ok) process.exitCode = 1;
-  // Chromium may exit before replying to its own close command.
-  await Promise.race([send('Browser.close').catch(() => {}), delay(1500)]);
+  await closeTestPage(socket, port, target.id);
   await panel.close();
   panel = null;
 } catch (error) {

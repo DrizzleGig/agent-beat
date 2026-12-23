@@ -1,9 +1,9 @@
 // Loopback-only live panel. The launch credential lives in the URL fragment
 // and is exchanged once for an HttpOnly session cookie. State, timeline,
-// health and revert preview are read-only; the decision-confirm and controlled
-// revert endpoints require the session, the previewed revision (and plan hash
-// for revert) and a typed local confirmation phrase, and record `local-panel`
-// as the reviewer. No access log is written and no credential is stored on disk.
+// health and previews are read-only. Writes require a session and revision.
+// Review tickets bind proposals and ordinary choices to their exact payload.
+// Controlled rollback also requires a plan hash and typed phrase.
+// No access log is written and no credential is stored on disk.
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { AgentBeatError, fail } from '../core/errors.js';
@@ -13,11 +13,12 @@ import { assertCurrentLedger } from '../core/schema.js';
 import { doctor } from '../core/store.js';
 import { errorEnvelope } from '../mcp/errors.js';
 import { PanelAuth } from './auth.js';
+import { panelReviews } from './review.js';
 import { panelDecisionApply } from './decide.js';
 import { panelRevertApply, panelRevertPreview } from './preview.js';
 import { panelStateFromLedger } from './state.js';
 import {
-  panelParticipation, panelAutoGrant, panelAutoRevoke, panelDecisionCancel, panelDecisionCreate, panelDecisionCustom,
+  panelParticipation, panelAutoGrant, panelAutoRevoke, panelDecisionCancel, panelDecisionCreate, panelDecisionCustom, panelTask,
 } from './writes.js';
 
 const HOST = '127.0.0.1';
@@ -141,14 +142,16 @@ async function readJsonObject(req, limit = 4096) {
 }
 
 async function readAssets() {
-  const [html, js, css] = await Promise.all([
+  const [html, js, css, composer] = await Promise.all([
     readFile(new URL('./live.html', import.meta.url)),
     readFile(new URL('./app.js', import.meta.url)),
     readFile(new URL('./app.css', import.meta.url)),
+    readFile(new URL('./composer.js', import.meta.url)),
   ]);
   return new Map([
     ['/', { type: 'text/html; charset=utf-8', body: html }],
     ['/app.js', { type: 'text/javascript; charset=utf-8', body: js }],
+    ['/composer.js', { type: 'text/javascript; charset=utf-8', body: composer }],
     ['/app.css', { type: 'text/css; charset=utf-8', body: css }],
   ]);
 }
@@ -186,6 +189,7 @@ export async function startPanel({
   }
   const auth = new PanelAuth({ launchTokenTtlMs, sessionTtlMs, now });
   const assets = await readAssets();
+  const reviews = panelReviews(binding.root, scopeId, now);
 
   const server = createServer((req, res) => {
     void handle(req, res);
@@ -355,7 +359,7 @@ export async function startPanel({
         throw error;
       }
       try {
-        const result = await panelDecisionApply(binding.root, input, { expectedHash: current.integrity.ledgerHash });
+        const result = await panelDecisionApply(binding.root, input, { scopeId, expectedHash: current.integrity.ledgerHash });
         sendJson(req, res, 200, { ok: true, ...result });
       } catch (error) {
         if (error instanceof AgentBeatError) {
@@ -366,11 +370,15 @@ export async function startPanel({
       }
       return;
     }
-    if (pathname === '/api/decision-create' || pathname === '/api/decision-custom' ||
+    if (pathname === '/api/review' || pathname === '/api/confirm' || pathname === '/api/task' ||
+        pathname === '/api/decision-create' || pathname === '/api/decision-custom' ||
         pathname === '/api/decision-cancel' || pathname === '/api/auto-grant' ||
         pathname === '/api/auto-revoke' || pathname === '/api/participation') {
-      requireSession(req, res, auth);
+      const session = requireSession(req, res, auth);
       const limits = {
+        '/api/review': 65536,
+        '/api/confirm': 4096,
+        '/api/task': 4096,
         '/api/decision-create': 65536,
         '/api/decision-custom': 32768,
         '/api/decision-cancel': 4096,
@@ -391,10 +399,16 @@ export async function startPanel({
       }
       try {
         let result;
-        if (pathname === '/api/participation') {
+        if (pathname === '/api/review') {
+          result = await reviews.preview(session, current, input);
+        } else if (pathname === '/api/confirm') {
+          result = await reviews.confirm(session, current, input);
+        } else if (pathname === '/api/task') {
+          result = await panelTask(binding.root, input, { scopeId, expectedHash: current.integrity.ledgerHash });
+        } else if (pathname === '/api/participation') {
           result = await panelParticipation(binding.root, input, { scopeId, expectedHash: current.integrity.ledgerHash });
         } else if (pathname === '/api/decision-create') {
-          result = await panelDecisionCreate(binding.root, input, { scopeId });
+          result = await panelDecisionCreate(binding.root, input, { scopeId, expectedHash: current.integrity.ledgerHash });
         } else if (pathname === '/api/decision-custom') {
           result = await panelDecisionCustom(binding.root, input, { expectedHash: current.integrity.ledgerHash });
         } else if (pathname === '/api/decision-cancel') {

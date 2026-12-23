@@ -33,6 +33,33 @@ const stamp = v => ({ sessionId: v.sessionId, scopeId: v.scopeId,
   snapshotKey: v.snapshotKey, expectedRevision: v.revision, decisionId: v.decisions[0]?.id });
 const session = (id, root) => ({ session: { id }, root });
 
+test('DSH captures a task on the selected plan and checks the snapshot again on each transition', async t => {
+  const root = await setup(t);
+  const rpc = host(new Map([['A', session('A', root)], ['B', session('B', root)]]));
+  const get = async () => (await rpc('snapshot', { sessionId: 'A' })).value;
+  const form = { ...stamp(await get()), paths: [], question: '如何统计？',
+    baseline: '按笔数', alternative: '按人数', quote: '每个人只算一次', due: '明天' };
+  assert.equal((await rpc('capture', form)).ok, false);
+  assert.equal((await rpc('capture', { ...form, todo: '抽查样本' })).ok, true);
+  assert.equal((await get()).decisions[0].tasks.length, 0);
+  assert.equal((await rpc('confirm-option', { ...stamp(await get()), optionId: 'change' })).ok, true);
+  const current = await get();
+  const task = current.decisions[0].tasks[0];
+  assert.deepEqual([task.text, task.due, task.status], ['抽查样本', '明天', 'open']);
+  const data = { ...stamp(current), obligationId: task.id, action: 'done' };
+  assert.equal((await rpc('task', { ...data, sessionId: 'B' })).ok, false);
+  assert.equal((await rpc('task', { ...data, obligationId: 'unknown' })).ok, false);
+  assert.equal((await rpc('task', data)).value.status, 'done');
+  assert.equal((await rpc('task', data)).ok, false);
+  const after = await get();
+  assert.equal(after.decisions[0].obligations.length, 0);
+  assert.equal((await rpc('task', { ...data, ...stamp(after), action: 'reopen' })).value.status, 'open');
+  const waive = { ...data, ...stamp(await get()), action: 'waive' };
+  assert.equal((await rpc('task', waive)).ok, false);
+  assert.equal((await rpc('task', { ...waive, reason: '已并入验收' })).value.status, 'waived');
+  assert.equal((await get()).decisions[0].tasks[0].history.at(-1).reason, '已并入验收');
+});
+
 test('a confirm cannot cross project, session, scope or version even with identical ids and revisions', async t => {
   const a = await setup(t), b = await setup(t);
   for (const root of [a, b]) await planDecision(root, proposal);
@@ -110,6 +137,7 @@ async function loadClient(call) {
 
 test('rendered client discards confirmations on navigation, shows the real choice and submits once', async t => {
   const a = await setup(t), b = await setup(t);
+  await writeFile(join(b, '接口.txt'), 'unique=false');
   for (const root of [a, b]) await planDecision(root, proposal);
   const rpc = host(new Map([['A', session('A', a)], ['B', session('B', b)]]));
   let writes = 0;
@@ -146,11 +174,21 @@ test('rendered client discards confirmations on navigation, shows the real choic
   act(() => find(choose).props.onClick());
   const confirm = find('选择并确认').props.onClick;
   act(() => { confirm(); confirm(); });
-  await wait(() => find('查看改选影响'));
+  await wait(() => JSON.stringify(ui.toJSON()).includes('选择已记录，文件待执行'));
+  assert.equal(find('查看改选影响'), undefined);
   assert.equal(writes, 1);
   assert.equal((await readLedger(a)).decisions[0].status, 'proposed');
   assert.equal((await readLedger(b)).decisions[0].chosen.optionId, 'a');
   assert.equal(ui.root.findAllByProps({ className: 'ab-option ab-option-chosen' }).length, 1);
+  assert.equal(await readFile(join(b, '接口.txt'), 'utf8'), 'unique=false');
+  const { op } = await import('../scripts/fixture.js');
+  const { id } = (await readLedger(b)).decisions[0];
+  await op(b, id, 'prepare');
+  await writeFile(join(b, '接口.txt'), 'unique=true');
+  await op(b, id, 'record');
+  await act(async () => { find('刷新').props.onClick(); });
+  await wait(() => find('查看改选影响'));
+  assert.equal(writes, 1);
 });
 
 test('reviewing one suggestion preserves the others without mixing scopes or consuming stale ids', async t => {
@@ -179,7 +217,7 @@ test('reviewing one suggestion preserves the others without mixing scopes or con
   assert.equal((await dismiss(ignore.id)).ok, false);
   assert.deepEqual(await readLedger(root), ledger);
   const submit = hint => rpc('capture', { ...stamp(v), suggestionId: hint.id, quote: hint.quote, paths: [],
-    question: '如何去重？', baseline: '保留明细', alternative: '按用户' });
+    question: '如何去重？', baseline: '保留明细', alternative: '按用户', todo: '抽查明细' });
   assert.equal((await submit(ignore)).ok, false);
   assert.equal((await submit(use)).ok, true);
   const pending = await get();
@@ -187,6 +225,10 @@ test('reviewing one suggestion preserves the others without mixing scopes or con
   assert.equal(pending.decisions[0].evidence[0].quote, use.quote);
   assert.equal((await dismiss(other.id)).ok, false);
   assert.equal((await rpc('confirm-option', { ...stamp(pending), optionId: 'change' })).ok, true);
+  const committed = await get();
+  assert.deepEqual(committed.suggestions, [other]);
+  assert.equal((await rpc('task', { ...stamp(committed), obligationId: committed.decisions[0].tasks[0].id,
+    action: 'done' })).ok, true);
   const after = await get();
   assert.deepEqual(after.suggestions, [other]);
   assert.equal(after.counts.openDecisions, 0);
@@ -295,13 +337,16 @@ test('workbench shows the next step target, a pending receipt and an external ch
       act(() => ui.unmount());
     }
   };
-  assert.match(await details(), /待登记.*scene\.season.*report\.md.*未执行.*scene\.place.*outline\.md/);
+  const receipt = await details();
+  assert.match(receipt, /待登记.*scene\.season.*report\.md.*未执行.*scene\.place.*outline\.md/);
+  assert.match(receipt, /agent-beat artifact --id d-0001 --operation op-d-0001 --phase record --expected-revision \d+/);
+  assert.doesNotMatch(receipt, /查看改选影响/);
   await op(root, id, 'record');
   assert.match(await details(), /下一步.*scene\.place.*outline\.md/);
   await writeFile(join(root, path), first + '作者补充');
   const content = await details();
   assert.match(content, /核对外部修改。.*report\.md/);
-  assert.doesNotMatch(content, /作者补充/);
+  assert.doesNotMatch(content, /作者补充|agent-beat artifact|查看改选影响/);
 });
 
 test('workbench line search follows a retained field and drops the hit on conflicting workspace text', async t => {

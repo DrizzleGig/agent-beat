@@ -248,6 +248,14 @@ export async function verifyOutputs(root, d, artifact) {
     const locations = raw.length ? raw : locateChanges(edits.map(logicalLines), d, true);
     if (locations.length) outputs.locations = locations;
   }
+  // A verified snapshot may implement a non-literal plan. Keep the legacy
+  // verdict, but make its limits explicit without exposing assertion values.
+  const located = outputs.locations?.length ?? 0;
+  const selected = d.chosen?.changes?.length ?? 0;
+  outputs.coverage = {
+    located, selected, needsReview: located < selected,
+    checks: checks.map(({ id, kind }) => ({ id, kind })),
+  };
   return { evidence, outputs };
 }
 

@@ -7,6 +7,7 @@ const STATUS = {
 };
 const ORIGIN = { human: '人工选择', policy: '自动采用', legacy: '历史记录' };
 const TIMELINE = {
+  'obligation-done': '完成待办', 'obligation-reopen': '重新打开待办', 'obligation-waive': '免除待办',
   init: '初始化项目', plan: '提出决定', request: '请求确认', ask: '展示问题',
   redisplay: '重新展示', draft: '保存草稿', commit: '确认决定', cancel: '取消',
   'auto-choice': '自动采用', superseded: '请求已被替换', expired: '请求过期',
@@ -22,8 +23,8 @@ const HEALTH = {
 };
 const ARTIFACT = { prepared: '写前快照', recorded: '已登记', reverted: '已回退' };
 const OUTPUT = {
-  missing: '缺失产物', prepared: '写前快照', recorded: '已登记未核验',
-  verified: '当前核验通过', 'check-failed': '检查失败', unmatched: '未能核对全部已选变化', legacy: '历史记录',
+  missing: '等待写前准备', prepared: '写前快照', recorded: '已登记未核验',
+  verified: '文件与依据已核对', 'check-failed': '检查失败', unmatched: '未能核对全部已选变化', legacy: '历史记录',
 };
 const OPEN = new Set(['proposed', 'asked', 'answered']);
 const POLL_MS = 2500;
@@ -32,7 +33,7 @@ let selected = null;
 let beforeSearch = null;
 let pollTimer = null;
 let rotateTimer = null;
-let loading = false;
+let loading = null;
 let lastRevision = null;
 let preview = null;
 let comparison = null;
@@ -72,11 +73,12 @@ function outputClass(status) {
   if (status === 'verified') return 'badge green';
   if (status === 'check-failed' || status === 'unmatched') return 'badge red';
   if (status === 'recorded') return 'badge amber';
-  if (status === 'missing') return 'badge red';
+  if (status === 'missing') return 'badge amber';
   return 'badge';
 }
 
 function outputBadge(line, output, path) {
+  if (output.coverage?.needsReview) return add(line, 'span', 'badge amber', '目标待核对');
   if (output.reviewPaths && output.status !== 'check-failed') {
     const review = path ? output.reviewPaths.includes(path) : output.reviewPaths.length > 0;
     if (review) return add(line, 'span', 'badge amber', '文件已变化');
@@ -124,19 +126,17 @@ function renderHeader() {
   $('project').textContent = snapshot.project.name + ' · ' + snapshot.project.domain;
   $('stamp').textContent = '范围 ' + snapshot.scope.id + ' · r' + snapshot.revision + ' · ' +
     new Date().toLocaleTimeString('zh-CN', { hour12: false });
-  const facts = snapshot.context.facts.length;
   const obligations = snapshot.context.obligations.length;
   const pending = snapshot.context.pending.length;
   const outputs = snapshot.context.outputs.length;
-  $('summary').textContent = facts + ' 条生效事实 · ' + obligations + ' 项开放待办 · ' +
-    pending + ' 个待确认问题 · ' + outputs + ' 个产物';
+  $('summary').textContent = '待确认 ' + pending + ' · 产物 ' + outputs + ' · 待办 ' + obligations;
   const participation = snapshot.participation;
   if ($('mode-select').dataset.revision !== String(snapshot.revision)) {
     $('mode-select').value = participation.mode;
     $('mode-select').dataset.revision = String(snapshot.revision);
   }
   $('mode-summary').textContent = participation.label + ' · ' + participation.description;
-  $('summary').textContent += ' · ' + participation.label;
+  $('summary').textContent += ' · ' + (participation.mode === 'auto' && !snapshot.auto ? '未授权自动选择' : participation.label);
   $('auto').textContent = snapshot.auto
     ? (participation.mode === 'every' ? '已暂停使用授权 ' : '自动授权 ') + snapshot.auto.id + ' · ' + snapshot.auto.kind + ' · ' +
       snapshot.auto.entity + ' / ' + snapshot.auto.key + ' · 剩余 ' + snapshot.auto.remaining +
@@ -149,15 +149,93 @@ function renderFacts() {
   const box = $('facts');
   clear(box);
   if (!snapshot.context.facts.length) {
-    add(box, 'p', 'empty', '没有生效事实。');
+    add(box, 'p', 'empty', '没有已选目标。');
     return;
   }
   for (const fact of snapshot.context.facts) {
     const row = add(box, 'div', 'item');
-    add(row, 'span', 'mono', fact.entity + ' / ' + fact.key + ' = ' + valueText(fact.value));
-    add(row, 'span', 'small muted', fact.valueType + ' · 来源 ' + fact.sourceDecision +
+    const discussion = discussionField(fact);
+    if (discussion) add(row, 'strong', null, fact.value);
+    else add(row, 'span', 'mono', fact.entity + ' / ' + fact.key + ' = ' + valueText(fact.value));
+    add(row, 'span', 'small muted', (discussion ? '讨论选择' : fact.valueType) + ' · 来源 ' + fact.sourceDecision +
       (fact.sourceScopeId && fact.sourceScopeId !== snapshot.scope.id ? ' · 范围 ' + fact.sourceScopeId : ''));
   }
+}
+
+const taskStatus = { open: '待处理', done: '已完成', waived: '已免除' };
+const taskAction = { done: '标记完成', reopen: '重新打开', waive: '免除' };
+
+function renderTasks(tasks, node) {
+  const section = create('section', 'tasks');
+  section.dataset.part = 'obligations';
+  section.tabIndex = -1;
+  const open = tasks.filter(t => t.status === 'open').length;
+  const heading = add(section, 'div', 'line');
+  add(heading, 'h3', null, '方案待办');
+  add(heading, 'span', 'badge ' + (open ? 'amber' : 'green'), open ? open + ' 项待处理' : '已处理完毕');
+  const meter = add(section, 'progress');
+  meter.max = tasks.length;
+  meter.value = tasks.length - open;
+  meter.setAttribute('aria-label', '已处理的待办');
+  for (const task of tasks) {
+    const row = add(section, 'div', 'task-row');
+    row.dataset.task = task.id;
+    row.tabIndex = -1;
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', task.text + ' · ' + taskStatus[task.status]);
+    const label = add(row, 'div', 'task-info');
+    add(label, 'strong', null, task.text);
+    const meta = add(label, 'div', 'small muted', task.id + (task.due ? ' · 期限 ' + task.due : ''));
+    if (task.history.length) {
+      const log = add(label, 'details', 'task-log');
+      add(log, 'summary', null, '处理记录 · ' + task.history.length);
+      for (const item of task.history.slice().reverse()) {
+        add(log, 'div', 'small muted', new Date(item.at).toLocaleString('zh-CN') + ' · ' +
+          taskAction[item.action] + (item.reason ? ' · ' + item.reason : ''));
+      }
+    }
+    const actions = add(row, 'div', 'task-actions');
+    const done = task.status !== 'open';
+    if (done) add(meta, 'span', task.status === 'done' ? 'badge green' : 'badge', taskStatus[task.status]);
+    const action = done ? 'reopen' : 'done';
+    const button = add(actions, 'button', done ? 'quiet' : 'ghost', taskAction[action]);
+    const revision = snapshot.revision;
+    async function update(action, reason) {
+      if (!row.isConnected || revision !== snapshot?.revision || applying) return;
+      const response = await submitMutation('/api/task', { id: task.id, decisionId: node.id, action, reason,
+        expectedRevision: revision }, taskAction[action]);
+      if (!response?.applied) return;
+      await loadState(true);
+      $('note').textContent = '待办' + taskStatus[response.status] + ' · ' + task.text;
+      if (node.id === selected) {
+        const target = [...$('detail').querySelectorAll('[data-task]')].find(el => el.dataset.task === task.id);
+        target?.querySelector('button')?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    button.onclick = () => void update(action);
+    if (!done) {
+      const waive = add(actions, 'button', 'quiet', '免除');
+      waive.onclick = () => {
+        const panel = add(row, 'div', 'task-note');
+        actions.hidden = true;
+        const reason = add(panel, 'input');
+        reason.type = 'text';
+        reason.maxLength = 200;
+        reason.placeholder = '为什么不再需要这项待办？';
+        reason.setAttribute('aria-label', '免除原因');
+        const cancel = add(panel, 'button', 'quiet', '取消');
+        const ok = add(panel, 'button', 'primary', '确认免除');
+        ok.disabled = true;
+        reason.oninput = () => { ok.disabled = !reason.value.trim(); };
+        cancel.onclick = () => { actions.hidden = false; panel.remove(); waive.focus(); };
+        panel.onkeydown = event => { if (event.key === 'Escape' && !event.isComposing) cancel.click(); };
+        ok.onclick = () => void update('waive', reason.value.trim());
+        reason.focus();
+      };
+    }
+  }
+  return section;
 }
 
 function renderObligations() {
@@ -168,9 +246,10 @@ function renderObligations() {
     return;
   }
   for (const obligation of snapshot.context.obligations) {
-    const row = add(box, 'div', 'item');
+    const row = add(box, 'button', 'item item-button');
+    row.onclick = () => goToWork({ action: 'obligation', obligationId: obligation.id, decisionId: obligation.sourceDecision });
     add(row, 'span', null, obligation.text);
-    add(row, 'span', 'small muted', '状态 ' + obligation.status + ' · 来源 ' + obligation.sourceDecision +
+    add(row, 'span', 'small muted', '待处理 · 来源 ' + obligation.sourceDecision +
       (obligation.due ? ' · 到期 ' + obligation.due : ''));
   }
 }
@@ -263,22 +342,35 @@ function initialSelection(nodes) {
   return work.items[0]?.decisionId ?? work.latestId ?? nodes.at(-1)?.id ?? null;
 }
 
+function decisionState(node, output) {
+  if (node.status !== 'committed') return STATUS[node.status] || node.status;
+  if (output?.progress?.fileState === 'conflict') return '有冲突，已暂停';
+  if (output?.progress?.fileState === 'awaiting-record') return '文件已写入，待登记';
+  if (output?.status === 'missing') return '选择已记录，文件待执行';
+  if (output?.status === 'prepared') return '写前已准备，待核对';
+  if (output?.coverage?.needsReview) return '目标待核对';
+  if (output?.problem && output.reviewPaths?.length !== 0) return '文件待核对';
+  return '选择已记录';
+}
+
 function renderWork() {
   const { latestId, counts, items } = snapshot.context.work;
   const current = snapshot.tree.nodes.find(d => d.id === selected);
   const position = $('position'), next = $('next'), list = $('work-list');
   for (const el of [position, next, list]) clear(el);
   add(position, 'span', 'small muted', '当前查看 · ' + (current?.scopeId ?? snapshot.scope.id));
-  add(position, 'strong', null, current ? current.id + ' · ' + STATUS[current.status] : '未选中决定');
+  const output = snapshot.context.outputs.find(o => o.decisionId === selected);
+  add(position, 'strong', null, current ? current.id + ' · ' + decisionState(current, output) : '未选中决定');
   if (current?.forkedFrom) add(position, 'span', 'small', '改选自 ' + current.forkedFrom);
   if (latestId && latestId !== selected) nodeLink(position, latestId, '最近生效 ' + latestId);
   add(next, 'span', 'small muted', '下一步');
   const item = items[0];
+  position.parentElement.classList.toggle('current-task', Boolean(item && item.decisionId === selected && !current?.forkedFrom && (!latestId || latestId === selected)));
   if (item) {
     const button = add(next, 'button', 'work-jump', item.label + ' · ' + item.decisionId);
     button.addEventListener('click', () => goToWork(item));
     const decision = snapshot.tree.nodes.find(n => n.id === item.decisionId);
-    add(next, 'span', 'small', item.path ?? decision?.title);
+    if (item.path || item.decisionId !== selected) add(next, 'span', 'small', item.path ?? decision?.title);
   } else add(next, 'strong', null, '当前范围没有待处理项');
   const dropdown = $('unfinished');
   dropdown.querySelector('summary').textContent = '未完成 ' + items.length + ' 项';
@@ -298,9 +390,12 @@ function goToWork(item) {
   selectNode(item.decisionId, true);
   const section = item.obligationId ? 'obligations' : ['choose', 'review-draft', 'complete-draft'].includes(item.action)
     ? 'choice' : 'files';
-  const target = $('detail').querySelector('[data-part="' + section + '"]') ?? $('detail');
+  const task = item.obligationId && [...$('detail').querySelectorAll('[data-task]')]
+    .find(el => el.dataset.task === item.obligationId);
+  const target = task || (section === 'choice' ? $('detail') :
+    $('detail').querySelector('[data-part="' + section + '"]') ?? $('detail'));
   target.focus({ preventScroll: true });
-  target.scrollIntoView({ block: 'start' });
+  target.scrollIntoView({ block: task ? 'center' : 'start' });
 }
 
 function matchesLine(output, target) {
@@ -388,9 +483,10 @@ function renderRoutes() {
     add(line, 'span', 'mono', node.id);
     add(line, 'span', null, node.status === 'superseded' ? '原路线' : originText(node.resolvedBy));
     add(button, 'strong', null, node.title + (node.forkedFrom ? ' · 改选' : ''));
-    add(button, 'span', 'small muted', node.answer || STATUS[node.status] || node.status);
+    add(button, 'span', 'small muted', node.answer || decisionState(node, outputs.get(node.id)));
     button.addEventListener('click', () => {
       selectNode(node.id);
+      if (narrow.matches) showRoutes(false);
       $('detail').focus({ preventScroll: true });
       if (matchMedia('(max-width: 800px)').matches) $('detail').scrollIntoView({ block: 'start' });
     });
@@ -426,6 +522,12 @@ function keepSelectedVisible() {
   }
 }
 
+function discussionField(field) {
+  return field.entity === 'choice' && /^review-\d+$/.test(field.key) &&
+    (typeof field.value === 'string' || (typeof field.to === 'string' &&
+    (typeof field.from === 'string' || field.from === null)));
+}
+
 function optionCard(option, used) {
   const card = create('div', 'card' + (used ? ' chosen' : ''));
   const bar = add(card, 'div', 'line');
@@ -444,12 +546,32 @@ function optionCard(option, used) {
   for (const [key, label] of lists) {
     if (option[key]?.length) add(card, 'p', null, label + ' · ' + option[key].join('，'));
   }
-  if (option.obligations?.length) {
-    add(card, 'p', null, '待办 · ' + option.obligations.map(item => item.text).join('，'));
+  if (option.obligations?.length === 1) {
+    const [task] = option.obligations;
+    add(card, 'p', null, '待办 · ' + task.text + (task.due ? '（' + task.due + '）' : ''));
+  } else if (option.obligations?.length) {
+    add(card, 'div', 'small muted task-caption', '采用后的待办');
+    const list = add(card, 'ul', 'option-tasks');
+    for (const item of option.obligations) {
+      add(list, 'li', null, item.text + (item.due ? '（' + item.due + '）' : ''));
+    }
+    list.setAttribute('aria-label', '采用后的待办');
   }
   for (const change of option.changes || []) {
-    add(card, 'code', null, (change.entity ? change.entity + ' / ' : '') + change.key + '   ' +
-      valueText(change.from) + ' → ' + valueText(change.to));
+    if (discussionField(change)) {
+      const pair = add(card, 'div', 'discussion-change');
+      if (change.from != null) {
+        add(pair, 'span', 'muted', '原选择');
+        add(pair, 'span', null, change.from);
+      }
+      add(pair, 'span', 'muted', '采用后');
+      add(pair, 'strong', null, change.to);
+      continue;
+    }
+    const diff = add(card, 'div', 'field-diff');
+    add(diff, 'code', 'field-name', (change.entity ? change.entity + '.' : '') + change.key);
+    add(diff, 'code', 'old-value', '− ' + valueText(change.from));
+    add(diff, 'code', 'new-value', '+ ' + valueText(change.to));
   }
   return card;
 }
@@ -457,7 +579,8 @@ function optionCard(option, used) {
 function evidenceRow(evidence) {
   const row = create('div', 'item');
   const line = add(row, 'div', 'line');
-  add(line, 'span', 'mono', (evidence.kind ? evidence.kind + ' · ' : '') + (evidence.uri || evidence.id));
+  add(line, 'span', 'mono', evidence.kind === 'statement' ? '讨论原文' :
+    (evidence.kind === 'file' ? '文件 · ' : '') + (evidence.uri || evidence.id));
   if (evidence.hash) add(line, 'span', 'mono muted', evidence.hash.slice(0, 12));
   if (evidence.quote != null) add(row, 'div', 'quote', evidence.quote);
   return row;
@@ -544,183 +667,6 @@ function planTemplate() {
   }, null, 2) + '\n';
 }
 
-function visualField(labelText, field, value = '') {
-  const label = create('label', 'small');
-  label.append(document.createTextNode(labelText));
-  const input = create('input');
-  input.type = 'text';
-  input.dataset.field = field;
-  input.value = value ?? '';
-  label.append(input);
-  return label;
-}
-
-function visualCheck(labelText, field, checked) {
-  const label = create('label', 'small');
-  const input = create('input');
-  input.type = 'checkbox';
-  input.dataset.field = field;
-  input.checked = checked === true;
-  label.append(input, document.createTextNode(' ' + labelText));
-  return label;
-}
-
-function visualScalarText(value) {
-  if (typeof value === 'string') return value;
-  if (value === null) return 'null';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return value === undefined ? '' : String(value);
-}
-
-function visualValue(text) {
-  const trimmed = String(text).trim();
-  if (!trimmed) return '';
-  try { return JSON.parse(trimmed); } catch { return text; }
-}
-
-function visualChangeRow(change = {}) {
-  const row = create('div', 'visual-change');
-  row.dataset.role = 'change';
-  const grid = add(row, 'div', 'form-grid');
-  grid.append(
-    visualField('实体', 'entity', change.entity ?? ''),
-    visualField('键', 'key', change.key ?? ''),
-    visualField('原值（JSON 或文本）', 'from', visualScalarText(change.from)),
-    visualField('新值（JSON 或文本）', 'to', visualScalarText(change.to)),
-    visualField('依据 id（可选）', 'evidenceId', change.evidenceId ?? ''),
-  );
-  const actions = add(row, 'div', 'preview-actions');
-  const remove = add(actions, 'button', 'ghost', '移除差分');
-  remove.type = 'button';
-  remove.dataset.action = 'remove-change';
-  return row;
-}
-
-function visualOptionRow(option = {}) {
-  const row = create('div', 'visual-option');
-  row.dataset.role = 'option';
-  const grid = add(row, 'div', 'form-grid');
-  grid.append(
-    visualField('选项 id', 'id', option.id ?? ''),
-    visualField('标签', 'label', option.label ?? ''),
-    visualField('动作', 'action', option.action ?? ''),
-    visualField('推荐理由（可选）', 'recommendationReason', option.recommendationReason ?? ''),
-    visualField('维持现状理由（可选）', 'noChangeReason', option.noChangeReason ?? ''),
-  );
-  const flags = add(row, 'div', 'preview-actions');
-  flags.append(
-    visualCheck('推荐', 'recommended', option.recommended === true),
-    visualCheck('保持现状', 'statusQuo', option.statusQuo === true),
-  );
-  const changes = add(row, 'div');
-  changes.dataset.role = 'changes';
-  for (const change of option.changes ?? []) changes.append(visualChangeRow(change));
-  const actions = add(row, 'div', 'preview-actions');
-  const addChange = add(actions, 'button', 'ghost', '添加差分');
-  addChange.type = 'button';
-  addChange.dataset.action = 'add-change';
-  const remove = add(actions, 'button', 'ghost', '移除选项');
-  remove.type = 'button';
-  remove.dataset.action = 'remove-option';
-  return row;
-}
-
-function renderVisualOptions(options) {
-  const target = $('visual-options');
-  clear(target);
-  const list = Array.isArray(options) && options.length ? options : [{}];
-  for (const option of list) target.append(visualOptionRow(option));
-}
-
-function loadVisualFromJson({ silent = false } = {}) {
-  let data;
-  try {
-    data = JSON.parse($('create-json').value);
-  } catch {
-    if (!silent) window.alert('决定 JSON 不是合法 JSON，无法载入可视化编辑。');
-    return false;
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    if (!silent) window.alert('决定 JSON 必须是一个对象。');
-    return false;
-  }
-  $('visual-title').value = data.title ?? '';
-  $('visual-question').value = data.question ?? '';
-  $('visual-kind').value = data.kind ?? 'other';
-  renderVisualOptions(data.options);
-  return true;
-}
-
-function readVisualOptions() {
-  const options = [];
-  for (const row of $('visual-options').querySelectorAll('[data-role="option"]')) {
-    const field = name => row.querySelector(`:scope > .form-grid [data-field="${name}"]`);
-    const option = {
-      id: field('id')?.value.trim() ?? '',
-      label: field('label')?.value.trim() ?? '',
-      action: field('action')?.value.trim() ?? '',
-    };
-    if (!option.id || !option.label || !option.action) {
-      window.alert('每个选项都需要填写 id、标签和动作。');
-      return null;
-    }
-    if (row.querySelector(':scope > .preview-actions [data-field="recommended"]').checked) option.recommended = true;
-    const recommendationReason = field('recommendationReason')?.value.trim() ?? '';
-    if (recommendationReason) option.recommendationReason = recommendationReason;
-    if (row.querySelector(':scope > .preview-actions [data-field="statusQuo"]').checked) {
-      option.statusQuo = true;
-      const noChangeReason = field('noChangeReason')?.value.trim() ?? '';
-      if (noChangeReason) option.noChangeReason = noChangeReason;
-      option.changes = [];
-    } else {
-      option.changes = [...row.querySelectorAll('[data-role="change"]')].map(change => {
-        const get = name => change.querySelector(`[data-field="${name}"]`)?.value ?? '';
-        const entry = {
-          entity: get('entity').trim(), key: get('key').trim(),
-          from: visualValue(get('from')), to: visualValue(get('to')),
-        };
-        const evidenceId = get('evidenceId').trim();
-        if (evidenceId) entry.evidenceId = evidenceId;
-        return entry;
-      }).filter(entry => entry.entity || entry.key || entry.to !== '' || entry.from !== '');
-      if (!option.changes.length) {
-        window.alert('非“保持现状”的选项至少需要一条结构化差分。');
-        return null;
-      }
-    }
-    options.push(option);
-  }
-  if (!options.length) {
-    window.alert('至少需要一个选项。');
-    return null;
-  }
-  return options;
-}
-
-function applyVisualToJson() {
-  let current;
-  try {
-    current = JSON.parse($('create-json').value);
-  } catch {
-    current = {};
-  }
-  if (!current || typeof current !== 'object' || Array.isArray(current)) current = {};
-  const options = readVisualOptions();
-  if (!options) return;
-  const previous = new Map((Array.isArray(current.options) ? current.options : [])
-    .map(option => [option.id, option]));
-  const merged = options.map(option => {
-    const old = previous.get(option.id);
-    return old ? { ...old, ...option } : option;
-  });
-  current.title = $('visual-title').value.trim();
-  current.question = $('visual-question').value.trim();
-  current.kind = $('visual-kind').value.trim() || 'other';
-  current.options = merged;
-  $('create-json').value = JSON.stringify(current, null, 2) + '\n';
-  $('note').textContent = '已从可视化表单更新决定 JSON；仍需点击“创建决定”并输入确认短语。';
-}
-
 async function submitMutation(path, body, label) {
   if (applying || !snapshot) return null;
   applying = true;
@@ -751,34 +697,6 @@ async function submitMutation(path, body, label) {
   window.alert(label + '失败：' + errorMessage(response.status, response.data));
   await loadState();
   return null;
-}
-
-async function createDecisionFromPanel() {
-  if (!snapshot || applying) return;
-  let data;
-  try {
-    data = JSON.parse($('create-json').value);
-  } catch {
-    window.alert('决定 JSON 不是合法 JSON。');
-    return;
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    window.alert('决定 JSON 必须是一个对象。');
-    return;
-  }
-  const revision = snapshot.revision;
-  const phrase = 'plan ' + revision;
-  const typed = window.prompt('将创建新决定并写入账本；不会直接改工作区文件。\n输入 ' + phrase + ' 确认，其他取消 >', '');
-  if (typed === null || typed.trim() !== phrase) return;
-  const response = await submitMutation('/api/decision-create', {
-    ...data, expectedRevision: revision, confirmation: phrase,
-  }, '创建决定');
-  if (!response) return;
-  await loadState();
-  if (response.decisionId) selectNode(response.decisionId, true);
-  $('note').textContent = response.automation?.applied
-    ? '决定 ' + response.decisionId + ' 已创建，并按当前自动授权直接采用'
-    : '决定 ' + response.decisionId + ' 已创建，等待确认';
 }
 
 async function changeParticipation() {
@@ -899,21 +817,96 @@ async function cancelDecisionFromPanel(node) {
   $('note').textContent = '提案 ' + node.id + ' 已取消';
 }
 
-async function confirmDecision(node, choice, button) {
-  if (applying || !snapshot) return;
+async function reviewChoice(node, choice, button) {
+  if (applying || !snapshot || !button.isConnected) return;
+  const revision = snapshot.revision;
   const phrase = choice.useDraft
     ? 'decide ' + node.id + ' draft'
     : 'decide ' + node.id + ' ' + choice.optionId;
-  const typed = window.prompt('将提交这个选择并更新账本。\n输入 ' + phrase + ' 确认，其他取消 >', '');
-  if (typed === null || typed.trim() !== phrase) return;
+  const body = $('detail');
+  body.querySelector('.confirm-inline')?.remove();
+  body.querySelectorAll('.reviewing').forEach(el => el.classList.remove('reviewing'));
+  const card = button.closest('.card');
+  card?.classList.add('reviewing');
+  const box = create('div', 'confirm-inline');
+  const label = choice.useDraft ? '当前草稿' : node.options.find(o => o.id === choice.optionId).label;
+  add(box, 'strong', null, '即将采用 · ' + label);
+  const option = node.options.find(o => o.id === (choice.useDraft ? node.draft?.optionId : choice.optionId));
+  const effects = [];
+  if (option?.obligations.length) effects.push('新增 ' + option.obligations.length + ' 项待办');
+  if (node.paths?.length) effects.push(node.paths.length + ' 个目标文件');
+  if (effects.length) add(box, 'p', 'small', effects.join(' · '));
+  add(box, 'p', 'small', '只更新账本，不修改项目文件。' +
+    (node.draft && !choice.useDraft ? '本次选择将替代已保存草稿。' : '') +
+    (localEdits.has(node.id) ? '未保存的输入将清除。' : ''));
+  const simple = !choice.useDraft && !node.draft && !node.forkedFrom && !localEdits.has(node.id) &&
+    ['low', 'medium'].includes(node.risk) && node.action !== 'gate';
+  let input, ticket;
+  if (!simple) {
+    const prompt = add(box, 'label', 'small', '输入 ');
+    prompt.htmlFor = 'decision-phrase';
+    add(prompt, 'code', null, phrase);
+    add(prompt, 'span', null, ' 确认');
+  }
+  const line = add(box, 'div', 'confirm-row');
+  if (!simple) {
+    input = add(line, 'input');
+    input.id = 'decision-phrase';
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+  }
+  const cancel = add(line, 'button', 'quiet', '再想想');
+  const submit = add(line, 'button', 'primary', '确认选择');
+  submit.id = 'decision-submit';
+  submit.disabled = true;
+  if (input) input.oninput = () => { submit.disabled = input.value.trim() !== phrase; };
+  cancel.onclick = () => {
+    box.remove();
+    card?.classList.remove('reviewing');
+    button.focus();
+  };
+  box.onkeydown = e => {
+    if (!e.isComposing && e.key === 'Escape') cancel.click();
+  };
+  submit.onclick = () => {
+    if (box.isConnected && selected === node.id && revision === snapshot?.revision &&
+        (simple ? ticket : input.value.trim() === phrase)) {
+      cancel.disabled = true;
+      void confirmDecision(node, choice, submit, phrase, revision, ticket);
+    }
+  };
+  if (card) card.append(box);
+  else button.after(box);
+  (input ?? cancel).focus({ preventScroll: true });
+  box.scrollIntoView({ block: 'nearest' });
+  if (simple) {
+    const { data, status } = await api('/api/review', {
+      type: 'choice', id: node.id, optionId: choice.optionId, expectedRevision: revision,
+    });
+    if (!box.isConnected || snapshot?.revision !== revision) return;
+    if (!data?.ticket || status !== 200) {
+      add(box, 'p', 'field-error', errorMessage(status, data));
+      await loadState();
+      return;
+    }
+    ticket = data.ticket;
+    submit.disabled = false;
+  }
+}
+
+async function confirmDecision(node, choice, button, phrase, revision, ticket) {
+  if (applying || !snapshot || !button.isConnected) return;
   applying = true;
   if (button) button.disabled = true;
   $('note').textContent = '正在确认决定…';
   let response;
   try {
-    response = await api('/api/decision-apply', {
+    response = ticket ? await api('/api/confirm', {
+      ticket, confirmation: true, expectedRevision: revision,
+    }) : await api('/api/decision-apply', {
       id: node.id,
-      expectedRevision: snapshot.revision,
+      expectedRevision: revision,
       confirmation: phrase,
       ...(choice.useDraft ? { useDraft: true } : { optionId: choice.optionId }),
     });
@@ -936,11 +929,13 @@ async function confirmDecision(node, choice, button) {
     preview = null;
     health = null;
     await loadState();
-    $('note').textContent = '决定 ' + node.id + ' 已确认';
+    $('note').textContent = '决定 ' + node.id + ' 已确认，项目文件未修改。';
+    $('detail').focus();
     return;
   }
-  window.alert('确认失败：' + errorMessage(response.status, response.data));
   await loadState(true);
+  $('note').textContent = '未收到确认回执，请先核对当前选择。' + errorMessage(response.status, response.data);
+  $('note').scrollIntoView({ block: 'nearest' });
 }
 
 async function applyRevert(plan, button) {
@@ -1164,17 +1159,36 @@ function renderDetail() {
   body.dataset.id = selected ?? '';
   clear(body);
   const node = snapshot.tree.nodes.find(item => item.id === selected);
+  const empty = snapshot.tree.nodes.length === 0;
+  $('app').classList.toggle('onboarding', empty);
   if (!node) {
-    add(body, 'p', 'empty', '没有匹配的节点，请调整搜索条件。');
+    if (empty) {
+      const start = add(body, 'div', 'empty-state');
+      add(start, 'span', 'badge green', '第一步 · 提出一个问题');
+      add(start, 'h2', 'question', '你希望 Agent 动手前，先确认什么？');
+      add(start, 'p', 'muted', '例如，接口升级时是保留兼容层，还是直接切换？让 Agent 列出两个方案、各自的代价和涉及的文件。');
+      add(start, 'p', null, '已连接 MCP 时，可把这句话交给 Agent');
+      add(start, 'code', 'cmd', '用 beat_plan 提出这个决定，列出依据与预期变化，等我确认后再改文件。');
+      const create = add(start, 'button', 'ghost', '自己创建第一个决定');
+      create.onclick = () => showCreate(true);
+      add(start, 'p', 'small muted', '请先核对参与模式及自动授权。创建和选择只更新本地账本。');
+    } else {
+      add(body, 'p', 'empty', '没有匹配的节点，请调整搜索条件。');
+      const reset = add(body, 'button', 'ghost', '清除搜索');
+      reset.onclick = clearSearch;
+    }
     return;
   }
+  const output = snapshot.context.outputs.find(item => item.decisionId === node.id);
+  const canPreview = node.status === 'committed' && !['missing', 'prepared'].includes(output?.status);
   const info = add(body, 'div', 'inline');
   add(info, 'span', 'mono muted', node.id);
-  add(info, 'span', statusClass(node.status), STATUS[node.status] || node.status);
+  const state = decisionState(node, output);
+  add(info, 'span', node.status === 'committed' && state !== '选择已记录' ? 'badge amber' : statusClass(node.status), state);
   add(info, 'span', 'small muted', originText(node.resolvedBy));
   add(info, 'span', 'right mono muted', node.scopeId);
-  add(body, 'h2', 'question', node.title);
-  add(body, 'p', 'mutedline', node.question);
+  add(body, 'h2', 'question', node.question || node.title);
+  if (node.question && node.question !== node.title) add(body, 'p', 'mutedline', node.title);
   if (node.answer) add(body, 'p', 'small muted', '实际选择 · ' + node.answer);
   if (node.forkedFrom) {
     const parents = add(body, 'div', 'inline small muted');
@@ -1187,7 +1201,7 @@ function renderDetail() {
     for (const id of node.dependsOn) nodeLink(parents, id);
   }
 
-  if (node.status === 'committed') {
+  if (canPreview) {
     const shortcuts = add(body, 'div', 'route-actions');
     const show = add(shortcuts, 'button', 'ghost', '查看改选影响');
     show.onclick = () => requestPreview(node.id, true);
@@ -1199,10 +1213,16 @@ function renderDetail() {
   const choice = add(body, 'section');
   choice.dataset.part = 'choice';
   choice.tabIndex = -1;
-  add(choice, 'h3', null, '选项');
+  add(choice, 'h3', null, OPEN.has(node.status) ? '比较方案' : '当时的方案');
   const cards = add(choice, 'div', 'grid');
   for (const option of node.options || []) {
-    cards.append(optionCard(option, option.id === node.selected));
+    const card = optionCard(option, option.id === node.selected);
+    cards.append(card);
+    if (OPEN.has(node.status)) {
+      const action = add(card, 'div', 'choose');
+      const button = add(action, 'button', 'ghost', '确认 ' + option.id + ' · ' + option.label);
+      button.onclick = () => reviewChoice(node, { optionId: option.id }, button);
+    }
   }
   if (!node.selected && node.answer) {
     cards.append(optionCard({
@@ -1220,6 +1240,11 @@ function renderDetail() {
       add(draft, 'code', null, (change.entity ? change.entity + ' / ' : '') + change.key + '   ' +
         valueText(change.from) + ' → ' + valueText(change.to));
     }
+    if (OPEN.has(node.status)) {
+      const button = add(draft, 'button', 'ghost', '确认当前草稿');
+      button.onclick = () => reviewChoice(node, { useDraft: true }, button);
+      body.insertBefore(draft, choice);
+    }
   }
 
   const evidence = add(body, 'section');
@@ -1234,6 +1259,20 @@ function renderDetail() {
   files.dataset.part = 'files';
   files.tabIndex = -1;
   add(files, 'h3', null, '文件与写后结果');
+  if (output) body.insertBefore(files, choice);
+  if (output?.status === 'missing') {
+    add(files, 'p', 'guidance', '选择已写入账本。请让 Agent 核对目标文件，先用 beat_artifact 进行 prepare，再执行和登记。');
+  }
+  if (output?.coverage) {
+    const c = output.coverage;
+    const note = add(files, 'div', c.needsReview ? 'guidance warn' : 'guidance');
+    add(note, 'strong', null, output.coverageLabel);
+    if (c.needsReview) add(note, 'p', 'small', '请对照下方方案与文件，核实未定位的变化。登记一致不能证明目标已实现。');
+    for (const check of c.checks) {
+      const kind = ({ test: 'JSON 断言', command: '语法检查', file: '文件检查' })[check.kind] ?? check.kind;
+      add(note, 'div', 'small', check.id + ' · ' + kind);
+    }
+  }
   if (node.forkedFrom && ['committed', 'superseded'].includes(node.status)) {
     renderComparison(files, node);
     if (focus?.compare || focus?.trace) {
@@ -1242,15 +1281,24 @@ function renderDetail() {
       target?.focus({ preventScroll: true });
     }
   }
-  const output = snapshot.context.outputs.find(item => item.decisionId === node.id);
   if (output?.progress) {
     const p = output.progress;
     add(files, 'strong', null, '已登记 ' + p.completed + ' / ' + p.total + ' 项');
-    if (p.fileState === 'awaiting-record') add(files, 'p', null, '下一步已写入，请先登记，无需重复执行。');
-    if (p.fileState === 'conflict') add(files, 'p', null, '内容与分步记录不符，请先核对外部修改。' +
+    if (p.fileState === 'awaiting-record') {
+      const note = add(files, 'div', 'guidance');
+      add(note, 'strong', null, '下一步已写入，请先登记，无需重复执行。');
+      if (output.recordCommand) {
+        const receipt = add(note, 'details', 'receipt');
+        add(receipt, 'summary', null, '查看补登记指令 · ' + output.operationId);
+        add(receipt, 'p', 'small', '核对文件后在该项目根目录运行。只登记已有步骤，文件或版本变化时请先刷新。');
+        add(receipt, 'code', 'cmd', output.recordCommand);
+      }
+    }
+    if (p.fileState === 'conflict') add(files, 'p', 'guidance warn', '内容与分步记录不符，请先核对外部修改。' +
       (p.conflictPaths?.join('、') ?? ''));
     for (const f of p.fields) add(files, 'div', 'small',
-      (f.state === 'next' && p.fileState === 'awaiting-record' ? '待登记' :
+      (f.state === 'next' && p.fileState === 'conflict' ? '已暂停' :
+        f.state === 'next' && p.fileState === 'awaiting-record' ? '待登记' :
         ({ applied: '已登记', next: '下一步', pending: '未执行' })[f.state]) +
         ' · ' + f.entity + '.' + f.key + (f.path ? ' · ' + f.path : ''));
   }
@@ -1291,36 +1339,13 @@ function renderDetail() {
     add(files, 'p', 'empty', '这个决定没有声明文件目标。');
   }
 
-  const related = snapshot.context.obligations.filter(item => item.sourceDecision === node.id);
-  if (related.length) {
-    const section = add(body, 'section');
-    section.dataset.part = 'obligations';
-    section.tabIndex = -1;
-    add(section, 'h3', null, '这个决定的开放待办');
-    for (const obligation of related) add(section, 'div', 'row', obligation.text);
-  }
+  const tasks = snapshot.context.tasks.filter(t => t.sourceDecision === node.id);
+  if (tasks.length) body.insertBefore(renderTasks(tasks, node), choice);
 
   if (OPEN.has(node.status)) {
     const decide = add(body, 'section');
-    add(decide, 'h3', null, '确认决定');
-    add(decide, 'p', 'small muted',
-      '可确认已有选项或已保存草稿，也可保存自定回答/差分或取消提案。每个写入动作都需要再次输入确认短语。');
+    add(decide, 'h3', null, '其他操作');
     const actions = add(decide, 'div', 'preview-actions');
-    for (const option of node.options || []) {
-      const optionButton = add(actions, 'button', 'ghost',
-        '确认 ' + option.id + ' · ' + option.label);
-      optionButton.type = 'button';
-      optionButton.addEventListener('click', () => {
-        void confirmDecision(node, { optionId: option.id }, optionButton);
-      });
-    }
-    if (node.draft) {
-      const draftButton = add(actions, 'button', 'ghost', '确认当前草稿');
-      draftButton.type = 'button';
-      draftButton.addEventListener('click', () => {
-        void confirmDecision(node, { useDraft: true }, draftButton);
-      });
-    }
     const cancelButton = add(actions, 'button', 'ghost', '取消提案');
     cancelButton.type = 'button';
     cancelButton.addEventListener('click', () => { void cancelDecisionFromPanel(node); });
@@ -1395,7 +1420,7 @@ function renderDetail() {
     saveDraftButton.addEventListener('click', () => { void saveCustomDecision(node); });
   }
 
-  if (node.status === 'committed') {
+  if (canPreview) {
     const revertPreview = add(body, 'section');
     add(revertPreview, 'h3', null, '回退与改选');
     add(revertPreview, 'p', 'small muted',
@@ -1412,7 +1437,7 @@ function renderDetail() {
 
   const footer = add(body, 'section');
   add(footer, 'p', 'small muted',
-    '预览、读取和健康检查不会修改账本；输入确认短语后的决定确认和受控回退会修改工作区和账本。');
+    '预览和检查只读。确认选择只更新账本。执行回退或改选会按预览恢复文件并更新账本。');
   if (OPEN.has(node.status)) {
     add(footer, 'p', 'small muted', '也可在独立本地终端完成：');
     add(footer, 'code', 'cmd', 'agent-beat decide --id ' + node.id);
@@ -1483,10 +1508,19 @@ function errorMessage(status, data) {
 }
 
 async function loadState(force = false) {
-  if (loading || applying) return true;
-  loading = true;
+  if (applying) return true;
+  if (loading) {
+    await loading;
+    return loadState(force);
+  }
+  loading = refreshState(force);
+  try { return await loading; } finally { loading = null; }
+}
+
+async function refreshState(force) {
   try {
     const { status, data: payload } = await api('/api/state');
+    if (applying) return true;
     if (status === 401) {
       showBanner(errorMessage(status, payload));
       showAuth();
@@ -1527,10 +1561,14 @@ async function loadState(force = false) {
     if (preview && preview.id !== selected) preview = null;
     renderAll();
     if (focus?.node || focus?.fold) routeFocus(focus.node ?? focus.fold, Boolean(focus.fold));
-    if (changed) $('note').textContent = '账本已更新到 r' + snapshot.revision;
+    if (changed) {
+      $('note').textContent = '';
+      composer.onRevision();
+    }
     return true;
-  } finally {
-    loading = false;
+  } catch (error) {
+    showBanner('暂时无法显示工作台，请刷新后重试。');
+    throw error;
   }
 }
 
@@ -1567,10 +1605,29 @@ async function boot() {
   }
   const ok = await loadState();
   if (!ok) return;
-  pollTimer = setInterval(loadState, POLL_MS);
+  pollTimer = setInterval(() => { if (!document.hidden) void loadState(); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && pollTimer) void loadState();
+  });
   rotateTimer = setInterval(rotateSession, 20 * 60 * 1000);
 }
 
+const narrow = matchMedia('(max-width: 800px)');
+function showRoutes(expand) {
+  $('route-body').hidden = narrow.matches && !expand;
+  $('route-toggle').setAttribute('aria-expanded', String(!$('route-body').hidden));
+  $('route-toggle').textContent = $('route-body').hidden ? '展开路线' : '收起路线';
+}
+const composer = mountComposer();
+function showCreate(open) { composer.open(open); }
+$('new-plan').onclick = () => showCreate(true);
+$('manage').onclick = () => {
+  $('tools').hidden = !$('tools').hidden;
+  $('manage').setAttribute('aria-expanded', String(!$('tools').hidden));
+};
+$('route-toggle').onclick = () => showRoutes($('route-body').hidden);
+narrow.addEventListener('change', () => showRoutes(false));
+showRoutes(false);
 $('refresh').addEventListener('click', async () => {
   comparison = null;
   preview = null;
@@ -1579,32 +1636,9 @@ $('refresh').addEventListener('click', async () => {
 });
 $('rotate').addEventListener('click', rotateSession);
 $('health').addEventListener('click', checkHealth);
-$('create-btn').addEventListener('click', () => { void createDecisionFromPanel(); });
-$('create-template').addEventListener('click', () => {
-  $('create-json').value = planTemplate();
-  loadVisualFromJson({ silent: true });
-});
-$('visual-load').addEventListener('click', () => { loadVisualFromJson(); });
-$('visual-apply').addEventListener('click', applyVisualToJson);
-$('visual-add-option').addEventListener('click', () => {
-  $('visual-options').append(visualOptionRow({ id: 'opt-' + ($('visual-options').children.length + 1) }));
-});
-$('visual-options').addEventListener('click', event => {
-  const button = event.target.closest('button[data-action]');
-  if (!button) return;
-  if (button.dataset.action === 'add-change') {
-    button.closest('[data-role="option"]').querySelector('[data-role="changes"]').append(visualChangeRow());
-  } else if (button.dataset.action === 'remove-change') {
-    button.closest('[data-role="change"]').remove();
-  } else if (button.dataset.action === 'remove-option') {
-    button.closest('[data-role="option"]').remove();
-  }
-});
 $('mode-btn').addEventListener('click', () => { void changeParticipation(); });
 $('grant-btn').addEventListener('click', () => { void grantAutoFromPanel(); });
 $('revoke-auto-btn').addEventListener('click', () => { void revokeAutoFromPanel(); });
-if (!$('create-json').value) $('create-json').value = planTemplate();
-loadVisualFromJson({ silent: true });
 window.addEventListener('resize', keepSelectedVisible);
 $('unfinished').addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.isComposing || !$('unfinished').open) return;
@@ -1618,6 +1652,7 @@ function clearSearch() {
 }
 $('search').addEventListener('input', () => {
   if (!snapshot) return;
+  if ($('search').value) showRoutes(true);
   if ($('search').value.trim()) beforeSearch ??= selected;
   else {
     if (beforeSearch && snapshot.tree.nodes.some(node => node.id === beforeSearch)) selected = beforeSearch;

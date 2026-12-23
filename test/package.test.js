@@ -110,6 +110,7 @@ test('npm pack contains the entry points, Skill and docs but no tests, handoff o
     'bin/agent-beat.js', 'bin/agent-beat-mcp.js', 'bin/agent-beat-panel.js', 'bin/agent-beat-claude-hook.js', 'bin/agent-beat-codex-hook.js',
     'src/version.js', 'src/core/index.js', 'src/core/compile.js', 'src/core/project.js',
     'src/core/work.js', 'src/core/routes.js', 'src/core/line-map.js', 'src/core/steps.js',
+    'src/core/obligations.js', 'src/panel/composer.js', 'src/panel/review.js', 'docs/v1.1.0.md',
     'src/hosts/revert-link.js', 'src/hosts/session-boundary.js', 'docs/v1.0.0.md',
     'src/mcp/main.js', 'src/mcp/service.js', 'src/mcp/schemas.js', 'src/mcp/project.js', 'src/mcp/errors.js',
     'src/panel/server.js', 'src/panel/state.js', 'src/panel/auth.js', 'src/panel/preview.js',

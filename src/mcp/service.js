@@ -264,6 +264,7 @@ function verifyView(result) {
     outputs: result.outputs == null ? null : {
       operationId: result.outputs.operationId,
       verified: result.outputs.verified === true,
+      coverage: result.outputs.coverage,
       files: result.outputs.files.map(file => ({
         path: file.path,
         before: imageView(file.before),
@@ -417,7 +418,7 @@ const TOOLS = [
     schema: inputSchemas.compile,
     annotations: { readOnlyHint: true },
     description:
-      'Compile active facts, open obligations, pending questions and output states. work.items lists checks in priority order within the selected scope. No item authorizes a write. A mapped history location traces unique lines through later registrations. It does not verify the old output. Only a successful current check is marked verified. Read-only.',
+      'Compile selected facts, open obligations, pending questions and output states. work.items lists checks in priority order within the selected scope. No item authorizes a write. History locations do not verify old outputs. verified covers snapshots, evidence and configured checks only. Inspect coverage.needsReview for unlocated changes. Facts are selected goals, not proof of implementation. Read-only.',
     run: service => async ({ scopeId = 'default' }) => {
       const ledger = await loadBoundLedger(service.binding);
       const context = await compileLedgerContext(service.binding.root, ledger, { scopeId });
@@ -506,7 +507,7 @@ const TOOLS = [
     schema: inputSchemas.verify,
     annotations: { readOnlyHint: true },
     description:
-      'Recheck the decision\'s recorded evidence and registered output files against the current workspace. Returns evidence checks and, when outputs exist, their verified state. Read-only.',
+      'Recheck evidence and registered outputs against the current workspace. verified covers snapshots, evidence and configured checks. Inspect coverage.needsReview before reporting a selected change as implemented. Text locations do not establish behavior. Read-only.',
     run: service => async ({ id }) => {
       await assertBound(service);
       const result = await verifyDecision(service.binding.root, id);

@@ -1,14 +1,19 @@
 // Additional human-issued panel writes: create a decision, save an author
 // custom answer (optionally with a structured diff), cancel an open decision,
-// grant bounded automatic choice, and revoke it. Every operation carries the
-// caller's expected ledger revision and a typed confirmation phrase; the
-// server still requires the authenticated loopback session and same-origin
-// request before calling these helpers.
+// grant bounded automatic choice, revoke it, and update tasks. The server
+// checks origin and session. Direct writes use the expected ledger revision.
+// The preview and single-use confirmation flow lives in review.js.
 import { fail } from '../core/errors.js';
 import { setParticipationMode } from '../core/decision-points.js';
 import { planDecision } from '../core/decisions.js';
 import { submitReviewedChoice } from '../core/requests.js';
 import { authorizeAuto, revokeAuto } from '../core/delegations.js';
+import { changeObligation } from '../core/obligations.js';
+
+export function panelTask(root, input, binding) {
+  allowed(plain(input), ['id', 'decisionId', 'action', 'reason', 'expectedRevision']);
+  return changeObligation(root, { ...input, ...binding }, 'local-panel');
+}
 
 function plain(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -45,7 +50,7 @@ export async function panelParticipation(root, input, { scopeId, expectedHash })
 }
 
 /** Create a new pending decision from panel-provided structured input. */
-export async function panelDecisionCreate(root, input = {}, { scopeId = 'default' } = {}) {
+export function panelPlanInput(input, scopeId) {
   plain(input);
   allowed(input, [
     'title', 'question', 'kind', 'risk', 'options', 'evidence', 'paths', 'dependsOn',
@@ -55,9 +60,18 @@ export async function panelDecisionCreate(root, input = {}, { scopeId = 'default
   if (input.scopeId !== undefined && input.scopeId !== scopeId) {
     fail('INVALID_INPUT', '这个面板只能为当前范围创建决定');
   }
-  phrase(input.confirmation, `plan ${expectedRevision}`);
   const { scopeId: _ignored, expectedRevision: _revision, confirmation: _confirmation, ...fields } = input;
-  const result = await planDecision(root, { ...fields, scopeId, expectedRevision });
+  return { ...fields, scopeId, expectedRevision };
+}
+
+export async function panelDecisionCreate(root, input = {}, { scopeId = 'default', expectedHash } = {}) {
+  const plan = panelPlanInput(input, scopeId);
+  phrase(input.confirmation, `plan ${plan.expectedRevision}`);
+  const result = await planDecision(root, plan, { expectedHash });
+  return creationResult(result);
+}
+
+export function creationResult(result) {
   return {
     previewOnly: false,
     applied: true,

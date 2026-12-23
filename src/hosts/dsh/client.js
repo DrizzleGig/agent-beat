@@ -52,6 +52,10 @@ window.__ModuleLoader__.load({
 .ab-workbench .ab-line-trace summary:focus-visible{outline:2px solid var(--accent)}
 .ab-workbench .ab-sub{color:var(--muted);font-size:12px;line-height:1.65}
 .ab-row{margin:6px 0;overflow-wrap:anywhere}
+.ab-workbench .ab-receipt{padding:12px 14px;margin:12px 0;border-radius:10px;background:var(--tint);border:1px solid var(--edge)}
+.ab-workbench .ab-receipt summary{display:flex;align-items:center;gap:6px;color:var(--accent);font-weight:600}
+.ab-workbench .ab-receipt code{display:block;margin-top:8px;padding:10px;border-radius:7px;background:var(--sheet);color:var(--ink);font:13px/1.65 var(--mono);user-select:all;white-space:pre-wrap;overflow-wrap:anywhere}
+.ab-workbench .ab-review-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--amber);color:var(--hot);padding:10px 12px;border-radius:9px;margin:10px 0}
 .ab-workbench .ab-row:last-child{margin-bottom:0}
 .ab-workbench label{display:block;font-size:13px;font-weight:500}
 .ab-workbench :is(.ab-button,.ab-icon,.ab-link,.ab-mode){display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;font-weight:550;font-size:13px;border-radius:8px;min-height:34px;padding:6px 12px}
@@ -179,6 +183,11 @@ window.__ModuleLoader__.load({
 .ab-workbench .ab-confirm .ab-actions{margin-top:10px}
 .ab-workbench .ab-box .ab-confirm{padding:0;border:0;margin-bottom:0}
 .ab-workbench .ab-box .ab-confirm:focus{outline-offset:4px}
+.ab-workbench .ab-task{margin:10px 0;padding:12px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--sheet);overflow-wrap:anywhere}
+.ab-workbench .ab-task .ab-actions{margin:8px 0 0}
+.ab-workbench .ab-task summary{font-size:12px;margin-top:7px;color:var(--accent)}
+.ab-workbench .ab-capture-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.ab-workbench .ab-capture-grid>*{min-width:0}
 .ab-workbench .ab-pointbox{margin:12px 0;border:1px dashed var(--edge);border-radius:12px;padding:12px 14px}
 .ab-workbench .ab-pointbox>summary{color:var(--accent);font-weight:600;display:flex;gap:8px;align-items:center}
 .ab-pointbox[open]>summary{margin-bottom:14px}
@@ -293,8 +302,12 @@ window.__ModuleLoader__.load({
     const labelFor = d => d.handoff.waiting ? (d.draft ? '草稿待确认' : '等你决定') : STATUS[d.status] ?? d.handoff.label;
     const state = (d, compact = false) => {
       const v = d.verification;
-      const style = v?.status === 'updated' ? 'past' : v?.problem ? 'check-error' : badge(d);
-      const label = v?.problem ? verificationLabel(v) : null;
+      const paused = d.progress?.fileState === 'conflict';
+      const waiting = d.outputPending || d.artifactStatus === 'prepared' || v?.coverage?.needsReview;
+      const style = v?.status === 'updated' ? 'past' : v?.problem || paused ? 'check-error' : waiting ? 'wait' : badge(d);
+      const label = paused ? '有外部修改' : d.outputPending ? '选择已记录，文件待执行' :
+        d.recordCommand ? '待登记' : d.artifactStatus === 'prepared' ? '等待执行或登记'
+        : v?.problem || v?.coverage?.needsReview ? verificationLabel(v) : null;
       return h('span', {
         className: 'ab-state ab-' + style + (compact ? ' ab-circle' : ''), title: label ?? d.handoff.label,
       }, icon(({ wait: 'time', live: 'check', past: 'past', 'check-error': 'warning' })[style],
@@ -348,7 +361,9 @@ window.__ModuleLoader__.load({
         className: 'ab-input', 'aria-label': label, placeholder, value, onChange: e => update(e.target.value),
       }));
     const choice = chosen => chosen?.customText ?? chosen?.label ?? '尚未采用';
-    const diff = (item, evidence = true) => block('diff', h('span', { className: 'ab-mono' }, item.entity + '.' + item.key),
+    const fieldName = item => item.entity === 'choice' && /^review-\d+$/.test(item.key)
+      ? '讨论选择' : item.entity + '.' + item.key;
+    const diff = (item, evidence = true) => block('diff', h('span', { className: 'ab-mono' }, fieldName(item)),
       valueText(item.from), icon('arrow', 14), h('strong', { className: 'ab-to' }, valueText(item.to)),
       evidence !== false && item.evidenceId && chip('依据 ' + item.evidenceId));
     const obligation = item => row(item.text, item.due && '　期限 ' + item.due);
@@ -510,7 +525,8 @@ window.__ModuleLoader__.load({
               if (d.id !== current.id) stems.add(d.id);
             }
             const depth = active ? 0 : guides.length;
-            const caption = d.verification?.problem ? verificationLabel(d.verification) : d.handoff.waiting ? labelFor(d) : (badge(d) === 'past' ? labelFor(d) :
+            const caption = d.outputPending ? '文件待执行' : d.verification?.problem || d.verification?.coverage?.needsReview ?
+              verificationLabel(d.verification) : d.handoff.waiting ? labelFor(d) : (badge(d) === 'past' ? labelFor(d) :
               d.forkedFrom ? '改选' : ({ human: '手动', policy: '自动' })[d.resolvedBy] ?? '已采用');
             return h('div', { className: 'ab-tree-item', key: d.id, style: { '--indent': depth * 20 + 'px' } },
               !active && guides.map((line, i) => line && h('span', { key: i, className: stems.has(line) ? 'ab-stem is-path' : 'ab-stem', style: { '--x': 18 + i * 20 + 'px' } })),
@@ -547,6 +563,7 @@ window.__ModuleLoader__.load({
     }
 
     function Capture({ suggestions, submit, busy, pending }) {
+      const [review, check] = useState(false);
       const [id, choose] = useState(suggestions[0]?.id ?? '');
       const [drafts, set] = useState({});
       const suggestion = suggestions.find(item => item.id === id);
@@ -556,6 +573,21 @@ window.__ModuleLoader__.load({
       const paths = values.paths.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
       const list = suggestions.map((item, index) => [item.id, (index + 1) + ' · ' +
         (item.quote ?? item.paths.join('、')).slice(0, 60)]);
+      const valid = values.question?.trim() && values.baseline?.trim() && values.alternative?.trim() &&
+        values.baseline.trim() !== values.alternative.trim() &&
+        (paths.length ? values.evidencePath : values.quote)?.trim() &&
+        (!values.due?.trim() || values.todo?.trim()) && (values.todo?.length ?? 0) <= 200 &&
+        (values.due?.length ?? 0) <= 80 && values.baseline.length <= 80 && values.alternative.length <= 80;
+      if (review && !pending) return block('confirm',
+        tag('核对提案'), h('h2', { className: 'ab-question' }, values.question),
+        row('现有选择　', values.baseline), row('另一种选择　', values.alternative),
+        paths.length > 0 && row('目标文件　', paths.join('、')),
+        row('依据　', paths.length ? values.evidencePath : values.quote),
+        values.todo?.trim() && row('采用新方案后的待办　', values.todo, values.due && ' · ' + values.due),
+        sub('只创建待选提案，项目文件不会变化。'),
+        tools(action('返回修改', () => check(false), busy),
+          action('加入决策树，等待确认', () => submit('capture', { ...values, paths, suggestionId: suggestion?.id },
+            '已加入决策树'), busy || !valid, 'ab-button ab-primary')));
       return h('div', { className: 'ab-pointbox' },
         suggestions.length > 0 && select('选择补录建议', id, [...list, ['', '手动补录其他问题']], choose, busy),
         suggestion && row(suggestion.reasons.join('、'), '　',
@@ -567,12 +599,18 @@ window.__ModuleLoader__.load({
         pending ? suggestion && row(suggestion.quote ?? suggestion.paths.join('、')) : h(React.Fragment, {},
           Object.keys(drafts).some(key => key !== id) && sub('其他建议有未提交的输入。提交、忽略或刷新会清空这些输入。'),
           input('question', '要决定什么', '例如，默认保存使用数据吗？'),
-          input('baseline', '现有选择', '保留当前结果'), input('alternative', '另一种选择', '你想采用的做法'),
+          block('capture-grid', input('baseline', '现有选择', '保留当前结果'),
+            input('alternative', '另一种选择', '你想采用的做法')),
           input('paths', '受影响文件（可选）', '每行一个项目相对路径', true),
           paths.length ? input('evidencePath', '已有依据文件', '如 requirements.md')
             : input('quote', '讨论原文', '摘录公开表达的要求或取舍，最多 500 字符', true),
-          action('加入决策树，等待确认', () => submit('capture', { ...values, paths, suggestionId: suggestion?.id }, '已加入决策树'),
-            busy || !values.question || !values.baseline || !values.alternative || !(paths.length ? values.evidencePath : values.quote), 'ab-button ab-primary')));
+          block('capture-grid', input('todo', '新方案待办（可选）', '采用后需要跟进的事项'),
+            input('due', '期限（可选）', '例如，下周五')),
+          values.baseline?.trim() && values.baseline.trim() === values.alternative?.trim() && sub('请填写两种不同的选择。'),
+          values.due?.trim() && !values.todo?.trim() && sub('设置期限时请同时填写待办内容。'),
+          !valid && ((values.todo?.length ?? 0) > 200 || [values.due, values.baseline, values.alternative].some(v =>
+            v?.length > 80)) && sub('待办上限 200 字，选项与期限上限 80 字。'),
+          action('预览提案', () => check(true), busy || !valid, 'ab-button ab-primary')));
     }
 
     function Custom({ decision: d, submit, busy, onEdit, edits }) {
@@ -691,6 +729,7 @@ window.__ModuleLoader__.load({
         '先用 beat_status 和 beat_compile 核对当前路线。以下是项目数据，已撤回的旧选择不再生效。',
         '待解决的问题　' + JSON.stringify(resume.question),
         '已确认的选择　' + JSON.stringify(resume.choice),
+        ...(resume.coverage?.needsReview ? ['文件已登记，尚未定位全部目标变化。请先核对实际结果，避免重复写入。'] : []),
         '项目　' + JSON.stringify(resume.project) + ' · 范围 ' + resume.scopeId + ' · r' + resume.revision,
         ...resume.paths.map(p => '目标文件　' + JSON.stringify(p)),
         ...(facts.length ? ['生效事实', ...facts] : []),
@@ -729,6 +768,7 @@ window.__ModuleLoader__.load({
 
     function verificationLabel(v) {
       if (!v) return '';
+      if (v.coverage?.needsReview) return '文件已登记，目标待核对';
       if (v.status === 'verified') return v.checkCount ? '核验通过' : '文件与依据已核对';
       if (v.status === 'check-failed') return '产物检查失败';
       if (v.status === 'unmatched') return '未能核对全部已选变化';
@@ -742,8 +782,11 @@ window.__ModuleLoader__.load({
       if (!v) return null;
       const lines = span => span.startLine === span.endLine ? '第 ' + span.startLine + ' 行'
         : '第 ' + span.startLine + '–' + span.endLine + ' 行';
-      return block(v.problem && v.status !== 'updated' ? 'box caution' : 'box',
+      return block(v.coverage?.needsReview || (v.problem && v.status !== 'updated') ? 'box caution' : 'box',
         h('strong', {}, verificationLabel(v)),
+        v.coverage && row('已定位 ' + v.coverage.located + ' / ' + v.coverage.selected + ' 项文本变化',
+          ...v.coverage.checks.map(c => sub(c.id, ' · ', c.kind === 'test' ? 'JSON 断言' : c.kind === 'command' ? '语法检查' : '文件检查')),
+          sub(v.coverage.needsReview ? '对照已选目标和实际文件，确认是否还需修改。' : '文本定位不代表运行结果。')),
         sub(v.checkCount ? '约定检查 ' + v.checkCount + ' 项' : '未设置额外产物检查',
           v.status === 'updated' ? ' · 本次登记为历史版本' : v.problem ? ' · ' + v.problem : ' · 刷新时复核'),
         v.status === 'drift' && row(v.reviewPaths?.length ? '请核对工作区文件　' + v.reviewPaths.join('、')
@@ -782,13 +825,33 @@ window.__ModuleLoader__.load({
           f.truncated && sub('仅显示部分差异'))));
     }
 
-    function Evidence({ d, go, busy, parentName }) {
+    function Task({ item, submit, busy }) {
+      const [editing, setEditing] = useState(false);
+      const [reason, setReason] = useState('');
+      const change = action => submit('task', { obligationId: item.id, action,
+        ...(action === 'waive' && { reason: reason.trim() }) },
+      ({ done: '待办已完成', reopen: '待办已重新打开', waive: '待办已免除' })[action]);
+      const status = { open: '待处理', done: '已完成', waived: '已免除' };
+      return block('task', row(chip(status[item.status]), '　', h('strong', {}, item.text)),
+        item.due && sub('期限 · ' + item.due),
+        item.history.length > 0 && h('details', {}, h('summary', {}, '处理记录 · ' + item.history.length),
+          ...item.history.slice().reverse().map(e => sub(new Date(e.at).toLocaleString('zh-CN'), ' · ',
+            ({ done: '完成', reopen: '重新打开', waive: '免除' })[e.action], e.reason && ' · ' + e.reason))),
+        item.status !== 'open' ? action('重新打开', () => change('reopen'), busy, 'ab-link') :
+          editing ? h(React.Fragment, {}, field('免除原因', reason, setReason, '说明为什么不再需要，最多 200 字'),
+            tools(action('取消', () => setEditing(false), busy),
+              action('确认免除', () => change('waive'), busy || !reason.trim() || reason.trim().length > 200))) :
+            tools(action('标记完成', () => change('done'), busy, 'ab-button ab-primary'),
+              action('免除', () => setEditing(true), busy, 'ab-link')));
+    }
+
+    function Evidence({ d, go, busy, parentName, submit }) {
       const changes = (name, item) => item?.changes?.length > 0 && block('box', h('strong', {}, name), ...item.changes.map(diff));
       return h(React.Fragment, {},
-        heading('当前生效的事实和待办'),
-        !d.facts.length && !d.obligations.length && sub('此节点暂无生效事实或待办。'),
-        ...d.facts.map(f => row(h('span', { className: 'ab-mono' }, f.entity + '.' + f.key), '　', valueText(f.value))),
-        ...d.obligations.map(obligation),
+        heading('已选目标和待办'),
+        !d.facts.length && !d.tasks?.length && !d.obligations.length && sub('此节点暂无生效事实或待办。'),
+        ...d.facts.map(f => row(h('span', { className: 'ab-mono' }, fieldName(f)), '　', valueText(f.value))),
+        ...(d.tasks ? d.tasks.map(item => h(Task, { key: item.id, item, submit, busy })) : d.obligations.map(obligation)),
         changes('原路线的选择', d.originalChoice), changes('确认的变化', d.chosen),
         d.draft && !d.handoff.waiting && block('box', tag('历史草稿'), d.draft.customText ??
           d.options.find(o => o.id === d.draft.optionId)?.label, ...d.draft.changes.map(diff)),
@@ -796,10 +859,14 @@ window.__ModuleLoader__.load({
         d.paths.length > 0 && row('计划目标　' + d.paths.join('、')),
         sub(d.artifactStatus ? '文件记录 · ' + ARTIFACT[d.artifactStatus] : '没有已登记的文件结果'),
         d.progress && block('box', h('strong', {}, '已登记 ' + d.progress.completed + ' / ' + d.progress.total + ' 项'),
+          d.recordCommand && h('details', { className: 'ab-receipt' },
+            h('summary', {}, chevron(), '查看补登记指令'),
+            sub('先刷新核对文件，在当前项目根目录执行。只登记现有修改。'),
+            h('code', {}, d.recordCommand)),
           d.progress.fileState === 'awaiting-record' && row('检测到下一步结果，请先登记，无需重复写入。'),
           d.progress.fileState === 'conflict' && row('文件与分步记录不符，请先核对外部修改。', d.progress.conflictPaths?.join('、')),
           ...d.progress.fields.map(f => row(chip(f.state === 'next' && d.progress.fileState === 'awaiting-record' ? '待登记' :
-            ({ applied: '已登记', next: '下一步', pending: '未执行' })[f.state]),
+            ({ applied: '已登记', next: d.progress.fileState === 'conflict' ? '已暂停' : '下一步', pending: '未执行' })[f.state]),
             ' ', f.entity + '.' + f.key, f.path && sub(f.path)))),
         h(Verification, { value: d.verification, go, busy }),
         ...d.files.map(f => block('box', f.path, sub(hash(f.before) + ' → ' + hash(f.after)))),
@@ -817,7 +884,7 @@ window.__ModuleLoader__.load({
       const [source, setSource] = useState(null);
       const [comparison, setComparison] = useState(null);
       const [resume, setResume] = useState(null);
-      const [tab, showTab] = useState(byLine ? 'result' : 'options');
+      const [tab, showTab] = useState(byLine || d.progress?.fileState || d.verification?.coverage?.needsReview ? 'result' : 'options');
       const area = React.useRef(null);
       const review = React.useRef(null);
       const lastPick = React.useRef(null);
@@ -915,7 +982,7 @@ window.__ModuleLoader__.load({
         d.originalChoice && ['committed', 'superseded'].includes(d.status) && tools(
           compareButton(true), ['recorded', 'reverted'].includes(d.artifactStatus) && compareButton(false)),
         comparison && h(Comparison, { result: comparison }),
-        d.verification?.problem && tab !== 'result' && block(d.verification.status === 'updated' ? 'box' : 'box caution',
+        (d.verification?.problem || d.verification?.coverage?.needsReview) && tab !== 'result' && block(d.verification.status === 'updated' ? 'box' : 'box caution',
           h('strong', {}, verificationLabel(d.verification)), '　',
           action('查看核验详情', () => { setPending(null); showTab('result'); }, busy, 'ab-link')),
         successors.length > 0 && block('trail', '后续改选', ...successors.map(s =>
@@ -923,17 +990,24 @@ window.__ModuleLoader__.load({
         waiting && d.originalChoice && block('box', '原路线　', choice(d.originalChoice), sub('请重新选择，或写下自己的方案。')),
         d.branch && !d.branch.childSessionId && h(ConversationRecovery, {
           key: d.branch.id + d.branch.updatedAt, branch: d.branch, busy, submit }),
-        live && tools(d.forkedFrom && h('button', { type: 'button', className: 'ab-button ab-primary', 'data-entry': 'resume',
+        live && d.outputPending && block('review-note', icon('time'),
+          '选择已写入账本。请先核对文件并准备写前快照，完成写入和登记后可预览改选。'),
+        live && d.artifactStatus === 'prepared' && block('review-note', icon('time'),
+          d.progress?.fileState === 'conflict' ? '有外部修改，先核对文件，暂停整组操作。' :
+          d.recordCommand ? '已写入，请先登记。可在结果与依据中查看指令。' : '写前快照已保存，完成登记后可预览改选。'),
+        live && d.artifactStatus !== 'prepared' && tools(d.forkedFrom && h('button', { type: 'button', className: 'ab-button ab-primary', 'data-entry': 'resume',
           onClick: () => load('resume', setResume), disabled: busy }, '生成续接摘要'),
-          h('button', { type: 'button', className: d.forkedFrom ? 'ab-button' : 'ab-button ab-primary', 'data-entry': 'preview',
+          !d.outputPending && h('button', { type: 'button', className: d.forkedFrom ? 'ab-button' : 'ab-button ab-primary', 'data-entry': 'preview',
             onClick: () => load('preview', setPreview), disabled: busy }, '查看改选影响')),
-        live && sub(d.forkedFrom ? '先核对摘要，再决定是否发送到新对话。' : '预览将受影响的决定和文件，确认后才会回退。'));
+        live && d.artifactStatus !== 'prepared' && (d.forkedFrom || !d.outputPending) &&
+          sub(d.forkedFrom ? '先核对摘要，再决定是否发送到新对话。' : '预览将受影响的决定和文件，确认后才会回退。'));
       const reviewingDraft = pending?.method === 'confirm-draft';
       const confirmation = pending && h('div', { className: 'ab-confirm', role: 'group', tabIndex: -1, ref: review,
           'aria-label': '核对本次选择' },
           !reviewingDraft && h('strong', {}, cancel ? '确定取消这个提案？' : '即将采用　' +
             d.options.find(item => item.id === pending.optionId).label),
           edits.has(d.id) && row('确认后会清除尚未保存的自定义内容。'),
+          !cancel && sub('确认只更新账本，不会直接修改项目文件。'),
           draft && pending.method !== 'confirm-draft' && row('此操作会放弃待确认的草稿。'),
           tools(action('再想想', dismiss, busy),
             action(cancel ? '确认取消提案' : '选择并确认', confirm, busy, 'ab-button ' + (cancel ? 'ab-danger' : 'ab-primary'))));
@@ -970,7 +1044,7 @@ window.__ModuleLoader__.load({
             tabButton('result', '结果与依据', 'file'),
             d.anchor && tabButton('source', '原对话', 'chat', '查看附近公开对话')),
           options,
-          tab === 'result' && h(Evidence, { d, go, busy, parentName }),
+          tab === 'result' && h(Evidence, { d, go, busy, parentName, submit }),
           tab === 'source' && (source?.length ? source.map((m, index) => h('div', { className: 'ab-box', key: index },
             h('strong', {}, m.role === 'user' ? '你' : '助手'), h('div', { style: { whiteSpace: 'pre-wrap' } }, m.text)))
             : sub('附近没有可显示的公开对话。')));
@@ -1200,6 +1274,7 @@ window.__ModuleLoader__.load({
             if (controller.signal.aborted) return;
             if (method !== 'set-participation' && !result?.applied) throw Error('未收到更改回执，请刷新核对。');
             await snapshot(controller, view.scopeId, result.forkId ?? result.decisionId ?? d?.id);
+            if (!controller.signal.aborted && method === 'task') setResultId(result.decisionId);
             if (!controller.signal.aborted) setNotice(result.warning ?? (message + (result.childSessionId ? ' · 已创建子会话' : '')));
           }, true);
         }

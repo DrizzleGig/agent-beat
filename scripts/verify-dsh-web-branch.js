@@ -6,6 +6,7 @@
 // --lost-response hides the fork reply. --restart also stops and restarts DSH before adoption.
 // Browser actions are automated. --capture writes only the test workbench.
 import { spawn, spawnSync } from 'node:child_process';
+import { closeTestPage } from './close-test-page.js';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -139,6 +140,7 @@ let web;
 let chrome;
 let socket;
 let chromeProfile;
+let closePage;
 let stderrTail = '';
 let pageText = '';
 let pageDebug = null;
@@ -280,10 +282,13 @@ try {
       }
       const names = Array.isArray(body?.tools) ? body.tools.map(tool => tool?.name) : [];
       const text = JSON.stringify(body?.messages ?? []);
-      const hasToolResult = (body?.messages ?? []).some(message =>
-        Array.isArray(message.content) && message.content.some(block => block?.type === 'tool_result'));
+      const result = (body?.messages ?? []).flatMap(message =>
+        Array.isArray(message.content) ? message.content : []).find(block => block?.type === 'tool_result');
+      const hasToolResult = Boolean(result);
       if (text.includes('agent-beat web branch probe')) {
-        messageRequests.push({ toolCount: names.length, hasWriteTool: names.includes('write'), hasToolResult });
+        const errorText = result?.is_error ? redact(JSON.stringify(result.content)).replaceAll(JSON.stringify(testHome).slice(1, -1), '<fixture>') : '';
+        messageRequests.push({ toolCount: names.length, hasWriteTool: names.includes('write'), hasToolResult,
+          ...(errorText && { toolError: errorText.slice(0, 300) }) });
       }
       if (text.includes(briefPrefix)) {
         checks.choiceReceived = text.includes(answer);
@@ -387,6 +392,7 @@ try {
   }
   if (!target) throw new Error('DSH web page target not found');
   socket = new WebSocket(target.webSocketDebuggerUrl);
+  closePage = () => closeTestPage(socket, devtoolsPort, target.id);
   await new Promise((resolveSocket, rejectSocket) => {
     socket.onopen = resolveSocket;
     socket.onerror = () => rejectSocket(new Error('DevTools socket failed'));
@@ -456,7 +462,8 @@ try {
 
   async function openWorkspace() {
     let initialText = '';
-    for (let attempt = 0; attempt < 120; attempt += 1) {
+    // On a cold start the composer can render before the workspace reconnects.
+    for (let attempt = 0; attempt < 300; attempt += 1) {
       const state = await evaluate(`JSON.stringify({
         text: document.body?.innerText ?? null,
         editable: Boolean(document.querySelector('[contenteditable="true"]')),
@@ -477,10 +484,11 @@ try {
       if (initialText.includes('添加 API Key') || initialText.includes('登录 DeepSeek 账号')) {
         throw new Error('DSH web UI requires a provider credential (test env key was not used)');
       }
-      if (parsed.editable && initialText.includes(WORKSPACE_TITLE)) break;
+      if (parsed.editable && initialText.includes(WORKSPACE_TITLE) && !initialText.includes('重新连接中')) return initialText;
       await delay(150);
     }
-    return initialText;
+    pageText = initialText;
+    throw new Error('The isolated workspace and composer did not become ready');
   }
   const initialText = await openWorkspace();
   pageText = initialText;
@@ -605,6 +613,15 @@ try {
       await input('要决定什么', 'Web 分支验证 · 统计口径');
       await input('现有选择', '按明细');
       await input('另一种选择', '按订单');
+      await input('新方案待办（可选）', '复核订单样本');
+      await input('期限（可选）', '下周五');
+      const beforePreview = (await readLedger(workspace)).revision;
+      await click('预览提案');
+      checks.capturePreview = (await readLedger(workspace)).revision === beforePreview &&
+        await evaluate("document.querySelector('.ab-workbench').innerText.includes('复核订单样本')");
+      await click('返回修改');
+      checks.editProposal = await evaluate("document.querySelector('[aria-label=\"期限（可选）\"]').value === '下周五'");
+      await click('预览提案');
       await click('加入决策树，等待确认');
       await waitForUI('captured decision', `document.querySelector('.ab-workbench')?.innerText.includes('已加入决策树')`);
       const captured = await readLedger(workspace);
@@ -614,6 +631,18 @@ try {
         Number.isSafeInteger(anchor.eventSeq) && captured.decisions[0].status === 'proposed');
       await click('选择 change · 按订单');
       await click('选择并确认');
+      await click('结果与依据');
+      await click('标记完成');
+      await waitForUI('task done', "document.querySelector('.ab-task')?.innerText.includes('已完成')");
+      checks.taskDone = (await readLedger(workspace)).obligations[0]?.status === 'done';
+      await click('重新打开');
+      await click('免除');
+      await input('免除原因', '已经并入总体验收');
+      await click('确认免除');
+      await waitForUI('waived task', "document.querySelector('.ab-task')?.innerText.includes('已免除')");
+      checks.taskHistory = await evaluate("document.querySelector('.ab-task details')?.textContent.includes('已经并入总体验收')");
+      await click('重新打开');
+      checks.taskReopen = (await readLedger(workspace)).obligations[0]?.status === 'open';
       await click('查看建议');
       await waitForUI('remaining quote', `document.querySelector('[aria-label="讨论原文"]')?.value === ${JSON.stringify(second)}`);
       checks.secondChoice = (await evaluate(`document.querySelector('[aria-label="讨论原文"]')?.value`)) === second;
@@ -909,6 +938,7 @@ try {
   if (stderrTail) process.stderr.write(`${redact(stderrTail).slice(-500)}\n`);
   if (pageText) process.stderr.write(`page text tail: ${pageText.slice(-1200)}\n`);
 } finally {
+  if (closePage) await closePage().catch(() => {});
   try { socket?.close(); } catch {}
   if (chrome && chrome.exitCode === null) {
     try { chrome.kill(); } catch {}

@@ -25,8 +25,12 @@ import {
 import { parseArgv } from './args.js';
 import { effectText, renderPlan, renderTree, revertInTerminal } from './history.js';
 import { readLedger, recoverProject } from '../core/ledger.js';
+import { taskRows } from '../core/obligations.js';
+import { getScope } from '../core/decisions.js';
+import { reviewTask } from './review.js';
 import { compareBranch } from '../core/compare.js';
 import { stepBaseline, stepPath } from '../core/timeline.js';
+import { coverageLabel, recordCommand } from '../core/work.js';
 import { treePage } from '../panel/export.js';
 import { authorizeInTerminal, quote, renderCard, reviewInTerminal } from './review.js';
 import { previewDshBranch } from '../hosts/dsh/anchors.js';
@@ -100,6 +104,7 @@ Usage:
 Commands:
   init       Create .agent-beat/ledger.json
   status     Show revision, pending decisions, facts, obligations
+  task       Review tasks, or change one in a terminal (--id --action done|waive|reopen, --reason for waive)
   auto       Authorize future recommendations in a terminal (--kind, --paths,
              --entity, --key). Use --off to revoke the current scope's grant
   plan       Propose a choice (--options, --evidence, optional --paths, --depends-on)
@@ -227,6 +232,30 @@ async function runCommand(command, flags) {
       return EXIT.ok;
     }
 
+    case 'task': {
+      const root = projectRoot(flags);
+      const ledger = await readLedger(root);
+      const scopeId = flags.scope ?? 'default';
+      getScope(ledger, scopeId);
+      const tasks = taskRows(ledger, scopeId).filter(t => !flags.id || t.id === flags.id);
+      if (flags.id && !tasks.length) throw new AgentBeatError('INVALID_INPUT', '找不到此待办');
+      if (flags.action) {
+        if (!flags.id) throw new AgentBeatError('INVALID_INPUT', '请选择待办编号');
+        const result = await reviewTask(root, tasks[0], { scopeId, action: flags.action,
+          reason: flags.reason, expectedRevision: expectedRevision ?? ledger.revision, expectedHash: ledger.integrity.ledgerHash });
+        if (asJson) emitJson({ ok: true, ...result });
+        else emit(result.applied ? `${result.id} · ${result.status}` : '未提交修改');
+      } else {
+        if (flags.reason) throw new AgentBeatError('INVALID_INPUT', '只有免除操作需要原因');
+        if (asJson) emitJson({ ok: true, revision: ledger.revision, tasks });
+        else {
+          emit(`当前路线 · ${tasks.length} 项待办 · 修订号 ${ledger.revision}`);
+          for (const t of tasks) emit(`${t.id} [${t.status}] ${quote(t.text)} · ${t.sourceDecision}` +
+            (t.due ? ' · ' + quote(t.due) : '') + (t.history.at(-1)?.reason ? ' · ' + quote(t.history.at(-1).reason) : ''));
+        }
+      }
+      return EXIT.ok;
+    }
     case 'status': {
       const status = await getStatus(projectRoot(flags), { scopeId: flags.scope });
       if (asJson) emitJson(status);
@@ -360,6 +389,7 @@ async function runCommand(command, flags) {
         emit(result.awaitingReview ? '当前等待人工选择，请先确认再继续。' :
           result.choice ? `人工改选 ${quote(result.choice)}` : '当前决定已被后续事实更新，以生效事实为准。');
         emit(`目标 ${quote(result.paths)} · 产物 ${result.output}`);
+        if (result.coverage) emit(coverageLabel(result.coverage));
         for (const f of result.facts) emit(`生效事实 ${quote(f.entity)} / ${quote(f.key)} = ${quote(f.value)}（${f.sourceDecision}）`);
         for (const o of result.obligations) emit(`待办 ${quote(o.text)}（${o.sourceDecision}）`);
       }
@@ -395,11 +425,17 @@ async function runCommand(command, flags) {
         for (const output of context.outputs) {
           emit(`产物 ${output.decisionId} ${output.status}${output.problem ? ` [${output.problem}]` : ''}` +
             `${output.operationId ? ` · ${output.operationId}` : ''}`);
+          if (output.coverage) emit('  ' + coverageLabel(output.coverage));
+          const record = recordCommand(output, context.revision);
+          if (record) emit('  在当前项目根目录核对后补登记，勿重复写入\n  ' + record);
           if (output.progress) {
             const p = output.progress;
             emit(`  已登记 ${p.completed}/${p.total} 项 · ${p.fileState ?? output.status}`);
             if (p.conflictPaths?.length) emit('  请核对文件 ' + quote(p.conflictPaths));
-            for (const f of p.fields) emit('  ' + f.state + ' ' + quote(f.path) + ' · ' + quote(f.entity + '.' + f.key));
+            for (const f of p.fields) {
+              const state = f.state === 'next' && p.fileState === 'conflict' ? 'paused' : f.state;
+              emit('  ' + state + ' ' + quote(f.path) + ' · ' + quote(f.entity + '.' + f.key));
+            }
           }
           for (const link of output.history ?? []) {
             emit(`  ${quote(link.path)} → ${link.nextDecisionId} · 最新登记 ${link.latestDecisionId}` +
@@ -540,6 +576,7 @@ async function runCommand(command, flags) {
       else {
         emit(`${check.decisionId} 的 ${check.evidence.length} 条依据通过复核，修订号 ${check.revision}`);
         if (check.outputs) emit(`已核对 ${check.outputs.files.length} 份文件和 ${check.outputs.checks.length} 项约定检查。`);
+        if (check.outputs?.coverage) emit(coverageLabel(check.outputs.coverage));
         for (const { entity, key, path, after } of check.outputs?.locations ?? []) {
           if (!after) continue;
           const lines = after.startLine === after.endLine ? after.startLine : after.startLine + '–' + after.endLine;

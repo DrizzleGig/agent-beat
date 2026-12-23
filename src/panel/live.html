@@ -9,14 +9,12 @@
 </head>
 <body>
 <header class="bar"><div class="frame">
-  <div class="logo">agent-beat</div>
+  <div class="logo"><svg viewBox="0 0 28 28" width="25" height="25" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6v16M6 14h6l6-6m-6 6 6 6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="24" r="2"/><circle cx="20" cy="6" r="2.6"/><path d="m17 21 2 2 5-6"/></svg>agent-beat</div>
   <div id="project" class="project"></div>
   <div class="right">
     <span id="stamp" class="stamp"></span>
-    <span class="live">实时面板</span>
-    <button id="health" class="ghost" type="button">健康检查</button>
-    <button id="refresh" class="ghost" type="button">刷新</button>
-    <button id="rotate" class="ghost" type="button">轮换会话</button>
+    <button id="refresh" type="button"><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M16 7a7 7 0 1 0 .4 5M16.5 2.5v5H12"/></svg>刷新</button>
+    <button id="manage" type="button" aria-expanded="false" aria-controls="tools"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.4"/><circle cx="12.5" cy="14" r="2.4"/></svg>设置</button>
   </div>
 </div></header>
 <main class="frame">
@@ -27,13 +25,13 @@
   </section>
   <div id="app" hidden>
     <div class="heading">
-      <div>
-        <h1>实时决策面板</h1>
-        <p id="summary" class="small muted"></p>
-        <p id="auto" class="small muted"></p>
-        <p id="note" class="small muted" role="status"></p>
+      <div class="identity">
+        <h1>决策工作台</h1>
+        <span id="summary" class="small muted"></span>
       </div>
+      <button id="new-plan" type="button" class="ghost" aria-controls="create-box" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>新建决定</button>
     </div>
+    <p id="note" class="small muted" role="status"></p>
     <div class="work-strip" aria-label="当前进度" role="region">
       <div id="position"></div>
       <div id="next"></div>
@@ -42,32 +40,77 @@
         <div id="work-list" class="list"></div>
       </details>
     </div>
-    <section class="write-grid" aria-label="受控写入">
-      <details class="box write-box" id="create-box">
-        <summary>创建新决定</summary>
-        <p class="small muted">按当前范围提交一个结构化决定；它会成为新的待确认问题。提交前仍会要求输入确认短语，创建本身不会修改工作区文件。</p>
-        <label class="small" for="create-json">决定 JSON（title、question、kind、options、evidence、paths 等）</label>
-        <textarea id="create-json" rows="10" spellcheck="false"></textarea>
-        <details class="visual-editor" id="visual-editor">
-          <summary>可视化选项与差分编辑</summary>
-          <p class="small muted">编辑标题、问题、选项和每个选项的差分；点击“应用到 JSON”写入上方文本后，再点击“创建决定”并完成确认短语。未更换选项 id 时，其他 JSON 字段会保留。</p>
-          <div class="form-grid">
-            <label class="small" for="visual-title">标题<input id="visual-title" type="text"></label>
-            <label class="small" for="visual-question">问题<input id="visual-question" type="text"></label>
-            <label class="small" for="visual-kind">类型<input id="visual-kind" type="text" placeholder="other"></label>
-          </div>
-          <div id="visual-options"></div>
-          <div class="preview-actions">
-            <button id="visual-add-option" class="ghost" type="button">添加选项</button>
-            <button id="visual-load" class="ghost" type="button">从 JSON 载入</button>
-            <button id="visual-apply" class="ghost" type="button">应用到 JSON</button>
-          </div>
-        </details>
-        <div class="preview-actions">
-          <button id="create-btn" class="ghost" type="button">创建决定</button>
-          <button id="create-template" class="ghost" type="button">恢复模板</button>
+    <section id="create-box" aria-label="创建新决定" hidden>
+      <div class="compose-nav">
+        <button type="button" id="plan-back" class="quiet"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M17 10H3m6-6-6 6 6 6"/></svg>返回工作台</button>
+        <span class="small muted">草稿只在当前页面保留</span>
+      </div>
+      <div class="compose-layout">
+        <div class="compose-guide">
+          <h1>新建提案</h1>
+          <ol id="plan-steps" aria-label="创建步骤">
+            <li><span>1</span><div>说明问题<small>范围与判断依据</small></div></li>
+            <li><span>2</span><div>比较方案<small>变化、代价与待办</small></div></li>
+            <li><span>3</span><div>核对并提交<small>预览实际生效条件</small></div></li>
+          </ol>
+          <button id="advanced-mode" type="button" class="quiet" aria-pressed="false">使用 JSON 创建</button>
         </div>
-      </details>
+        <div class="composer box">
+          <div id="plan-blocker" class="guidance warn" role="status" hidden></div>
+          <div id="plan-start">
+            <h2 tabindex="-1">要一起决定什么？</h2>
+            <p class="muted small">先说明取舍，再为每个方案填写影响。</p>
+            <div class="scope-pick">
+              <label><input type="radio" name="plan-mode" value="discussion" checked><strong>讨论决策</strong><small>引用需求或讨论原文</small></label>
+              <label><input type="radio" name="plan-mode" value="file"><strong>文件变更</strong><small>指定目标和已有依据文件</small></label>
+            </div>
+            <label class="control">决策问题<textarea rows="2" id="plan-question" maxlength="500" placeholder="例如，订单汇总要改用独立订单数吗？"></textarea></label>
+            <div class="fields">
+              <label class="control">简短标题 <span>可选</span><input id="plan-title" type="text" maxlength="120" placeholder="默认从问题提取"></label>
+              <label class="control">类型<select id="plan-kind">
+                <option value="other">一般决策</option><option value="content">内容创作</option>
+                <option value="architecture">架构设计</option><option value="scope">项目范围</option>
+                <option value="api">接口变更</option><option value="data">数据处理</option>
+                <option value="ops">运维操作</option><option value="dependency">依赖调整</option>
+                <option value="destructive">破坏性操作</option>
+              </select></label>
+            </div>
+            <label class="control" id="quote-box">讨论依据<textarea id="plan-quote" rows="3" maxlength="500" placeholder="摘录支持这次选择的要求或原话"></textarea></label>
+            <div id="path-box" hidden>
+              <label class="control">目标文件 <span>项目相对路径，每行一个</span><textarea id="plan-paths" rows="2" placeholder="src/orders.js"></textarea></label>
+              <label class="control">依据文件 <span>需已存在，可与目标相同</span><input type="text" id="plan-source" placeholder="例如 docs/requirements.md"></label>
+            </div>
+          </div>
+          <div id="plan-variants" hidden>
+            <h2 tabindex="-1">有哪些可选方案？</h2>
+            <p id="plan-caption" class="muted small"></p>
+            <div id="plan-cards"></div>
+            <button type="button" id="add-option" class="ghost">添加方案</button>
+          </div>
+          <div id="plan-advanced" hidden>
+            <h2 tabindex="-1">从 JSON 创建</h2>
+            <p class="small muted">独立草稿，可定义多个依据、显式依赖和复杂变化。提交前同样会预览。</p>
+            <label class="control">提案 JSON<textarea id="create-json" rows="15" spellcheck="false"></textarea></label>
+          </div>
+          <div id="plan-review" hidden></div>
+          <div id="plan-error" class="field-error" role="alert" hidden></div>
+          <div class="compose-footer">
+            <button type="button" id="plan-prev" class="quiet">上一步</button>
+            <button type="button" id="plan-next" class="primary">下一步，填写方案</button>
+            <button type="button" id="create-btn" class="primary" hidden>创建提案</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="write-grid" id="tools" aria-label="项目设置" hidden>
+      <div class="box write-box">
+        <div class="line"><strong>本地会话</strong></div>
+        <p class="small muted" id="auto"></p>
+        <div class="preview-actions">
+          <button id="health" class="ghost" type="button">健康检查</button>
+          <button id="rotate" class="ghost" type="button">轮换会话</button>
+        </div>
+      </div>
       <details class="box write-box" id="mode-box">
         <summary>参与方式</summary>
         <p class="small muted" id="mode-summary"></p>
@@ -108,15 +151,19 @@
     </div>
     <div class="layout">
       <aside>
-        <div class="line"><h2>决策</h2><span id="count" class="small muted"></span></div>
+        <div class="line"><h2>决策路线</h2><span id="count" class="small muted"></span>
+          <button type="button" id="route-toggle" class="link" aria-controls="route-body" aria-expanded="false">展开路线</button>
+        </div>
+        <div id="route-body">
         <input id="search" type="search" aria-label="搜索决定" placeholder="搜索决定或 文件名:行号" aria-describedby="tree-help">
         <p class="small muted" id="tree-help">上下移动，左右折叠或展开，回车查看详情。</p>
         <nav id="routes" class="routes" aria-label="决策路线"></nav>
+        </div>
       </aside>
       <article id="detail" tabindex="-1" aria-live="polite" aria-label="决策详情"></article>
     </div>
     <section class="overview" aria-label="当前范围概要">
-      <div class="box"><h2>生效事实</h2><div id="facts" class="list"></div></div>
+      <div class="box"><h2>已选目标</h2><div id="facts" class="list"></div></div>
       <div class="box"><h2>开放待办</h2><div id="obligations" class="list"></div></div>
       <div class="box"><h2>待确认问题</h2><div id="pending" class="list"></div></div>
       <div class="box"><h2>产物状态</h2><div id="outputs" class="list"></div></div>
@@ -125,9 +172,10 @@
       <h2>最近时间线</h2>
       <div id="timeline" class="list"></div>
     </div>
-    <p class="foot">面板可创建决定、保存自定回答与结构化差分、取消提案、确认已有选项或已保存草稿、预览并确认回退，以及授予/撤销限定范围的自动选择。所有写入都需要已认证的本地会话、当前版本和确认短语；面板不运行任意命令，也不是身份证明。</p>
+    <p class="foot">本地会话 · 提案、选择与待办只更新账本。确认执行回退或改选才会恢复工作区文件。面板不会替你执行终端指令。</p>
   </div>
 </main>
+<script src="/composer.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

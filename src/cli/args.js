@@ -6,6 +6,7 @@ const COMMAND_FLAGS = {
   help: [],
   init: ['domain', 'name'],
   status: ['scope'],
+  task: ['scope', 'id', 'action', 'reason', 'expected-revision'],
   auto: ['scope', 'kind', 'paths', 'entity', 'key', 'off', 'expected-revision'],
   plan: ['scope', 'title', 'question', 'kind', 'risk', 'options', 'paths', 'evidence', 'depends-on', 'expected-revision'],
   next: ['scope', 'expected-revision'],

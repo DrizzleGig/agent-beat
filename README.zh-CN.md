@@ -4,6 +4,8 @@
 
 **从 AI 改过的文件，找到当时的决定。看过结果再改主意，沿新分支继续。**
 
+[1.1.0 版本说明](docs/v1.1.0.md)支持分步创建提案、预览生效条件和就地确认。待办可以标记完成、说明原因后免除，或重新打开。沿用 [1.0.1 的核验说明](docs/v1.0.1.md)，看到“目标待核对”时请对照实际文件和所选方案。
+
 销量报表的总数是对的，却少了一种商品。原来，生成报表时把 `00127` 和 `127` 都当成了整数。用 agent-beat 可以从 `report.json` 查到这次选择，预览改选会影响哪些文件，再换成按原编号统计，对照两次结果。
 
 ![命令行示例图解。按整数合并时只有一行 100 件，保留前导零后分别是 40 件和 60 件，两次选择都保留在决策树里。](.github/media/fork-zh.gif)
@@ -38,7 +40,7 @@ npm run demo:fork
 | 在写入前检查受支持的文件修改 | [Codex CLI 和 Claude Code](README.md#claude-code-and-codex-host-status) · [DSH 工作台](docs/phase-11-workbench.md) |
 | 查看改选后的文件差异、继续未完成的工作 | [分步执行与结果对照](docs/execution-and-results.md) · [对话恢复能力](docs/host-conversation-rollback-matrix.md) |
 
-首次安装命令行可运行 `npm install -g agent-beat@1.0.0`。从源码接入 MCP 时，在仓库根目录运行 `npm ci`。已有项目先备份工作区和账本，阅读[升级与恢复指南](docs/v1.0.0.md)。启用跨文件分步后，旧版本无法读写 v6 账本。
+首次安装命令行可运行 `npm install -g agent-beat@1.1.0`。从源码接入 MCP 时，在仓库根目录运行 `npm ci`。已有项目先备份工作区和账本，阅读[升级与恢复指南](docs/v1.0.0.md)。启用跨文件分步后，旧版本无法读写 v6 账本。
 
 ## 在自己的项目里使用前
 

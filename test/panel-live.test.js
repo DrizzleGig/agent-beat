@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideDecision, ledgerPath, planDecision, readLedger } from '../src/core/index.js';
 import { startPanel } from '../src/panel/server.js';
-import { after as afterBytes, original, setup, pair, answer, op } from '../scripts/fixture.js';
+import { after as afterBytes, original, setup, pair, answer, op, choose } from '../scripts/fixture.js';
 import { reviewRevert } from '../src/core/rollback.js';
 import { callTool, runCli, startServer } from '../scripts/mcp-fixture.js';
 
@@ -79,6 +79,141 @@ function state(panel, cookie, extra = {}) {
     body: {},
   });
 }
+
+function writeApi(panel, cookie) {
+  return (name, body) => request(panel, { method: 'POST', path: '/api/' + name,
+    headers: { Origin: panel.origin, Cookie: cookie }, body });
+}
+
+const proposal = {
+  title: '统计方式', question: '是否去重？', kind: 'content', paths: [],
+  evidence: [{ id: 'doc', kind: 'statement', quote: '每个人只计一次' }],
+  options: [
+    { id: 'a', label: '按人数', action: '按人去重', obligations: ['复核'],
+      changes: [{ entity: 'choice', key: 'count', from: '订单', to: '人数', evidenceId: 'doc' }] },
+    { id: 'b', label: '按订单', action: '不变', statusQuo: true, noChangeReason: '兼容' },
+  ],
+};
+
+test('proposal reviews are read-only, short-lived and bound to the exact session, revision and option', async t => {
+  const root = await setup(t);
+  let now = Date.now();
+  const panel = await startPanel({ root, now: () => now });
+  t.after(() => panel.close());
+  let { cookie } = await establish(panel);
+  let post = writeApi(panel, cookie);
+  const bytes = await readFile(ledgerPath(root));
+  const body = { type: 'plan', expectedRevision: 0, plan: proposal };
+  const review = async () => {
+    const r = await post('review', body);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.phrase, null);
+    assert.equal(r.json.view.options[0].obligations[0].text, '复核');
+    assert.ok(!(await state(panel, cookie)).text.includes(r.json.ticket));
+    return { ticket: r.json.ticket, expectedRevision: 0, confirmation: true };
+  };
+  assert.equal((await writeApi(panel, '')('review', body)).status, 401);
+  assert.equal((await post('review', { ...body, plan: { ...proposal, scopeId: 'other' } })).json.ok, false);
+  const rotated = await review();
+  cookie = cookieFrom(await post('session/rotate', {}));
+  post = writeApi(panel, cookie);
+  assert.equal((await post('confirm', rotated)).json.ok, false);
+  const expired = await review();
+  now += 300001;
+  assert.equal((await post('confirm', expired)).json.ok, false);
+  const forged = await review();
+  assert.equal((await post('confirm', { ...forged, title: 'forged' })).json.ok, false);
+  assert.equal((await post('confirm', forged)).json.ok, false);
+  const old = await review(), valid = await review();
+  assert.deepEqual(await readFile(ledgerPath(root)), bytes);
+  const created = await post('confirm', valid);
+  assert.equal(created.status, 200, created.text);
+  assert.equal((await post('confirm', old)).json.ok, false);
+  const choice = { type: 'choice', id: created.json.decisionId, optionId: 'a', expectedRevision: 1 };
+  const ticket = (await post('review', choice)).json.ticket;
+  assert.ok(ticket);
+  const confirm = () => post('confirm', { ticket, confirmation: true, expectedRevision: 1 });
+  const results = await Promise.all([confirm(), confirm()]);
+  assert.equal(results.filter(r => r.json.applied).length, 1);
+  const ledger = await readLedger(root);
+  assert.equal(ledger.revision, 2);
+  assert.equal(ledger.obligations.length, 1);
+  assert.equal(ledger.decisions[0].status, 'committed');
+  assert.ok(!JSON.stringify(ledger).includes(ticket));
+});
+
+test('a high-risk plan requires a phrase, rechecks the evidence and cannot use an ordinary choice ticket', async t => {
+  const root = await setup(t);
+  const panel = await startPanel({ root });
+  t.after(() => panel.close());
+  const post = writeApi(panel, (await establish(panel)).cookie);
+  const plan = { ...proposal, kind: 'api', paths: ['接口.txt'],
+    evidence: [{ id: 'doc', kind: 'file', path: 'contract.md' }] };
+  const preview = async () => {
+    const r = await post('review', { type: 'plan', plan, expectedRevision: 0 });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.phrase, 'plan 0');
+    return { expectedRevision: 0, ticket: r.json.ticket, confirmation: r.json.phrase };
+  };
+  assert.equal((await post('confirm', { ...await preview(), confirmation: true })).json.ok, false);
+  const stale = await preview();
+  await writeFile(join(root, 'contract.md'), '依据已修改');
+  assert.equal((await post('confirm', stale)).json.ok, false);
+  assert.equal((await readLedger(root)).revision, 0);
+  const created = await post('confirm', await preview());
+  assert.equal(created.status, 200, created.text);
+  assert.equal((await post('review', { type: 'choice', id: created.json.decisionId,
+    optionId: 'a', expectedRevision: 1 })).json.ok, false);
+  assert.equal((await readLedger(root)).revision, 1);
+});
+
+test('tasks update open work across panel, CLI and MCP without changing facts or reviving a reverted decision', async t => {
+  const root = await setup(t);
+  const decisionId = await choose(root, { paths: [] });
+  const initial = await readLedger(root);
+  const id = initial.obligations[0].id;
+  const panel = await startPanel({ root });
+  t.after(() => panel.close());
+  const cookie = (await establish(panel)).cookie;
+  const post = writeApi(panel, cookie);
+  const { client } = await startServer(t, root);
+  const count = async () => (await callTool(client, 'beat_compile')).json.work.counts.obligations;
+  const view = async () => (await state(panel, cookie)).json.context.tasks[0];
+  const task = (action, extra = {}) => post('task', { id, decisionId, action, expectedRevision: revision, ...extra });
+  let revision = initial.revision;
+  assert.equal(await count(), 1);
+  assert.equal((await view()).status, 'open');
+  const cli = runCli(['task', '--json'], root);
+  assert.equal(cli.json.tasks[0].id, id);
+  assert.notEqual(runCli(['task', '--id', id, '--action', 'done'], root).status, 0);
+  for (const extra of [{ scopeId: 'other' }, { decisionId: 'fake' }, { expectedRevision: 0 }, { reason: 'fake' }]) {
+    assert.equal((await task('done', extra)).json.ok, false);
+  }
+  assert.equal((await task('waive', { reason: '  ' })).json.ok, false);
+  assert.equal((await task('reopen')).json.ok, false);
+  assert.deepEqual(await readLedger(root), initial);
+  const race = await Promise.all([task('done'), task('done')]);
+  assert.equal(race.filter(r => r.json.applied).length, 1);
+  revision++;
+  assert.equal(await count(), 0);
+  assert.equal((await task('done')).json.ok, false);
+  assert.equal((await view()).status, 'done');
+  assert.equal((await task('reopen')).json.status, 'open');
+  revision++;
+  assert.equal(await count(), 1);
+  assert.equal((await task('waive', { reason: '已合并' })).json.status, 'waived');
+  revision++;
+  assert.equal(await count(), 0);
+  assert.deepEqual((await view()).history.map(h => [h.action, h.reason]),
+    [['done', null], ['reopen', null], ['waive', '已合并']]);
+  assert.equal((await task('reopen')).json.status, 'open');
+  assert.deepEqual((await readLedger(root)).facts, initial.facts);
+  await reviewRevert(root, { id: decisionId }, () => true);
+  revision = (await readLedger(root)).revision;
+  assert.equal(await view(), undefined);
+  assert.equal((await task('reopen')).json.ok, false);
+  assert.equal(await count(), 0);
+});
 
 test('a panel comparison is session-bound, revision-bound, read-only and never included in the state poll', async t => {
   const { root, id } = await pair(t);
@@ -168,7 +303,13 @@ test('the live panel serves only local assets with CSP and requires a one-time s
   assert.equal(page.text.includes('/app.css'), true);
   assert.equal(page.text.includes(launchToken(panel)), false);
   assert.equal(/https?:\/\//.test(page.text), false);
-  assert.equal((page.text.match(/<script/g) ?? []).length, 1);
+  assert.equal((page.text.match(/<script/g) ?? []).length, 2);
+  assert.ok(page.text.indexOf('/composer.js') < page.text.indexOf('/app.js'));
+  const composer = await request(panel, { path: '/composer.js' });
+  assert.equal(composer.status, 200);
+  assert.match(composer.headers['content-type'], /javascript/);
+  assert.doesNotMatch(composer.text, /innerHTML|document\.write|eval\(|https?:\/\//);
+  assert.match(composer.text, /mountComposer/);
 
   const script = await request(panel, { path: '/app.js' });
   assert.equal(script.status, 200);

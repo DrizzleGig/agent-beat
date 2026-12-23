@@ -10,18 +10,26 @@ import { decisionTreeFromLedger } from '../core/graph.js';
 import { readLedger } from '../core/ledger.js';
 import { assertCurrentLedger } from '../core/schema.js';
 import { autoView, draftView } from '../core/views.js';
+import { coverageLabel, recordCommand } from '../core/work.js';
+import { taskRows } from '../core/obligations.js';
 
 export async function panelStateFromLedger(root, ledger, { scopeId = 'default' } = {}) {
   assertCurrentLedger(ledger);
   const scope = ledger.scopes.find(item => item.id === scopeId);
   if (!scope) fail('NO_ACTIVE_SCOPE', `scope 不存在：${scopeId}`);
   const context = await compileLedgerContext(root, ledger, { scopeId });
+  for (const output of context.outputs) {
+    const command = recordCommand(output, ledger.revision);
+    if (command) output.recordCommand = command;
+    if (output.coverage) output.coverageLabel = coverageLabel(output.coverage);
+  }
   const tree = decisionTreeFromLedger(ledger);
   const decisions = new Map(ledger.decisions.map(decision => [decision.id, decision]));
   const nodes = tree.nodes.map(node => {
     const full = decisions.get(node.id);
     return {
       ...node,
+      risk: full.risk, action: full.action,
       options: node.options.map((option, index) => {
         const detail = full?.options.find(item => item.id === option.id) ?? full?.options[index];
         return {
@@ -66,6 +74,7 @@ export async function panelStateFromLedger(root, ledger, { scopeId = 'default' }
       work: context.work,
       facts: context.facts,
       obligations: context.obligations,
+      tasks: taskRows(ledger, scopeId),
       pending: context.pending,
       outputs: context.outputs,
     },

@@ -38,7 +38,7 @@ async function trace(root, entry, budget) {
 }
 
 // A historical position is kept apart from verified live locations.
-export async function addOutputHistory(root, ledger, outputs, decisions) {
+export async function addOutputHistory(root, ledger, outputs, decisions, { diagnosticId } = {}) {
   const visible = new Map(outputs.map(o => [o.decisionId, o]));
   const newer = new Map();
   let remaining = 4 * 1024 * 1024;
@@ -55,7 +55,8 @@ export async function addOutputHistory(root, ledger, outputs, decisions) {
       const linked = next && next.scopeId === d.scopeId && sameImage(file.after, next.before);
       const latest = linked ? next.latest : { id: d.id, image: file.after, broken: Boolean(next) };
       newer.set(key, { id: d.id, scopeId: d.scopeId, before: file.before, image: file.after, latest, next: linked ? next : null });
-      if (!linked || !output || !visible.has(next.id)) continue;
+      if (!linked || !output || !visible.has(next.id) || (diagnosticId && d.id !== diagnosticId)) continue;
+      if (diagnosticId && latest.broken) return;
       latest.current ??= await matchesWorkspace(root, file.path, latest.image);
       links.push({ path: file.path, nextDecisionId: next.id, latestDecisionId: latest.id, current: latest.current });
     }
@@ -71,6 +72,7 @@ export async function addOutputHistory(root, ledger, outputs, decisions) {
         if (!current) output.reviewPaths.push(file.path);
       }
     }
+    if (diagnosticId) return;
     const size = artifact.files.reduce((n, f) => n + f.before.size + f.after.size, 0);
     if (size > remaining) {
       for (const link of links) link.mappingIssue = unmapped('limit');
@@ -109,4 +111,17 @@ export async function addOutputHistory(root, ledger, outputs, decisions) {
       }
     }
   }
+}
+
+// Explain a failed fork check only. The original snapshot still failed and
+// the result must never authorize a resume, write or rollback.
+export async function registeredSuccessors(root, ledger, decision) {
+  const outputs = ledger.decisions.filter(d => d.status === 'committed' && d.scopeId === decision.scopeId)
+    .map(d => ({ decisionId: d.id, problem: 'ARTIFACT_DRIFT' }));
+  const target = outputs.find(o => o.decisionId === decision.id);
+  if (!target) return [];
+  await addOutputHistory(root, ledger, outputs, new Map(ledger.decisions.map(d => [d.id, d])), { diagnosticId: decision.id });
+  if (target.reviewPaths?.length !== 0) return [];
+  const ids = [...new Set(target.history.map(link => link.latestDecisionId))];
+  return ids.every(id => /^d-[0-9]+$/.test(id)) ? ids : [];
 }

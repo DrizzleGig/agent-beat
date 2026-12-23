@@ -4,13 +4,14 @@ import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileContext, decideDecision, ledgerPath, planDecision, previewRevert, readLedger } from '../src/core/index.js';
+import { compileContext, decideDecision, ledgerPath, planDecision, previewRevert, readLedger, resumeContext } from '../src/core/index.js';
 import { mutateLedger } from '../src/core/ledger.js';
 import { fileEffect, workSummary } from '../src/core/work.js';
 import { buildPanelState } from '../src/panel/state.js';
 import { panelRevertPreview } from '../src/panel/preview.js';
 import { registerWorkbench } from '../src/hosts/dsh/workbench.js';
 import { answer, choose, op, pair, setup } from '../scripts/fixture.js';
+import { exampleRoutes } from '../scripts/route-fixture.js';
 import { callTool, startServer } from '../scripts/mcp-fixture.js';
 import { enableSteps, first, multiPlan, original, outline, path, setting } from '../scripts/step-fixture.js';
 
@@ -47,10 +48,17 @@ test('a pending receipt, conflict and next file agree across CLI, real MCP stdio
     assert.equal(work.items[0].action, action);
     assert.equal(work.items[0].path, target);
     assert.deepEqual(work.counts, { decisions: 0, outputs: 1, obligations: 0 });
-    assert.deepEqual((await buildPanelState(root)).context.work, work);
-    assert.deepEqual((await host('snapshot')).work, work);
+    const panel = await buildPanelState(root), dsh = await host('snapshot');
+    assert.deepEqual(panel.context.work, work);
+    assert.deepEqual(dsh.work, work);
+    const command = action === 'record-step' ?
+      `agent-beat artifact --id ${id} --operation op-${id} --phase record --expected-revision ${panel.revision}` : null;
+    assert.equal(panel.context.outputs[0].recordCommand ?? null, command);
+    assert.equal(dsh.decisions[0].recordCommand ?? null, command);
+    assert.equal(cli(root, 'compile').includes('agent-beat artifact --id '), Boolean(command));
     assert.deepEqual(JSON.parse(cli(root, 'compile', '--json')).work, work);
     const mcp = (await callTool(client, 'beat_compile', {})).json;
+    assert.equal('recordCommand' in mcp.outputs[0], false);
     assert.deepEqual(mcp.work, work);
     assert.equal(JSON.stringify(mcp.work).includes('test-session'), false);
     assert.deepEqual(await readFile(ledgerPath(root)), before);
@@ -64,6 +72,71 @@ test('a pending receipt, conflict and next file agree across CLI, real MCP stdio
   await writeFile(join(root, outline), setting);
   await op(root, id, 'record');
   await compare('check-step', outline);
+});
+
+test('a comment alone cannot discharge review of an unlocated version change', async t => {
+  const root = await setup(t);
+  const path = 'client.js', original = 'export const version = 1;\n';
+  await writeFile(join(root, path), original);
+  const id = await choose(root, { paths: [path] });
+  assert.equal((await workbench(root)('snapshot')).decisions[0].outputPending, true);
+  await op(root, id, 'prepare');
+  await writeFile(join(root, path), '// Order API\n' + original);
+  await op(root, id, 'record');
+  const ledger = await readFile(ledgerPath(root));
+  const { outputs, work } = await compileContext(root);
+  const expected = { located: 0, selected: 1, needsReview: true, checks: [] };
+  assert.equal(outputs[0].verified, true);
+  assert.deepEqual(outputs[0].coverage, expected);
+  assert.equal(work.items[0].action, 'review-output');
+  assert.equal(work.items[0].path, path);
+  assert.match(cli(root, 'verify', '--id', id), /目标待核对.*0\/1/);
+  assert.match(cli(root, 'compile'), /目标待核对/);
+  const { client } = await startServer(t, root);
+  assert.deepEqual((await callTool(client, 'beat_verify', { id })).json.outputs.coverage, expected);
+  assert.deepEqual((await callTool(client, 'beat_compile', {})).json.outputs[0].coverage, expected);
+  const host = workbench(root);
+  const verification = (await host('snapshot')).decisions[0].verification;
+  assert.deepEqual(verification.coverage, expected);
+  assert.match(verification.coverageLabel, /目标待核对/);
+  assert.equal((await buildPanelState(root)).context.outputs[0].coverageLabel, verification.coverageLabel);
+  await writeFile(join(root, path), original);
+  const stale = (await buildPanelState(root)).context.outputs[0];
+  assert.equal(stale.problem, 'ARTIFACT_DRIFT');
+  assert.equal(stale.coverage, undefined);
+  assert.equal((await host('snapshot')).decisions[0].verification.coverage, undefined);
+  assert.deepEqual(await readFile(ledgerPath(root)), ledger);
+});
+
+test('exact replacements expose only assertion identities and allow the review task to disappear', async t => {
+  const root = await setup(t), path = 'client.json';
+  await writeFile(join(root, path), '{"version":1}');
+  const id = await choose(root, { paths: [path] });
+  await op(root, id, 'prepare', { checks: [{ id: 'version', kind: 'test', path, test: 'json-equals',
+    keys: ['version'], expected: 2 }] });
+  await writeFile(join(root, path), '{"version":2}');
+  await op(root, id, 'record');
+  const { outputs, work } = await compileContext(root);
+  assert.deepEqual(outputs[0].coverage, { selected: 1, located: 1, needsReview: false,
+    checks: [{ id: 'version', kind: 'test' }] });
+  assert.equal(work.counts.outputs, 0);
+});
+
+test('registered successors explain a paused resume only while the entire workspace still agrees', async t => {
+  const root = await setup(t);
+  const { right: id, after } = await exampleRoutes(root);
+  const before = await readFile(ledgerPath(root));
+  await assert.rejects(resumeContext(root, { id }), error => {
+    assert.equal(error.code, 'ARTIFACT_DRIFT');
+    assert.equal(error.details.reason, 'registered-successor');
+    assert.deepEqual(error.details.successorIds, [after]);
+    assert.ok(error.message.includes(after));
+    return true;
+  });
+  await writeFile(join(root, 'manuscript.md'), '外部修改');
+  await assert.rejects(resumeContext(root, { id }), error =>
+    error.code === 'ARTIFACT_DRIFT' && !error.details?.successorIds && !error.message.includes(after));
+  assert.deepEqual(await readFile(ledgerPath(root)), before);
 });
 
 test('scope-local work keeps drafts private and prioritizes review over missing output and obligations', async t => {

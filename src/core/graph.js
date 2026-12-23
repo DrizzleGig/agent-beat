@@ -2,6 +2,7 @@
 import { artifactFor, fileKey, hasOutputs, verifyOutputs } from './artifacts.js';
 import { fail } from './errors.js';
 import { readLedger } from './ledger.js';
+import { registeredSuccessors } from './output-history.js';
 
 export function parentsOf(ledger) {
   const byFact = new Map(ledger.facts.map(f => [f.id, f.sourceDecision]));
@@ -86,12 +87,25 @@ export async function resumeContext(root, { id } = {}) {
   relevant.add(d.id);
   for (const current of relevant) for (const parent of parents.get(current)) relevant.add(parent);
   const artifact = artifactFor(ledger, id);
-  if (artifact?.status === 'recorded') await verifyOutputs(root, d, artifact);
+  let coverage;
+  if (artifact?.status === 'recorded') {
+    try {
+      coverage = (await verifyOutputs(root, d, artifact)).outputs.coverage;
+    } catch (error) {
+      if (error.code !== 'ARTIFACT_DRIFT') throw error;
+      const ids = await registeredSuccessors(root, ledger, d);
+      if (!ids.length) throw error;
+      fail(error.code, '当前文件与后续登记 ' + ids.join('、') +
+        ' 一致。原改选节点已是历史版本，暂停生成摘要。请用 agent-beat compile 核对当前路线。',
+      { ...error.details, reason: 'registered-successor', successorIds: ids });
+    }
+  }
   const choice = d.status === 'committed' && ledger.facts.every(f => f.sourceDecision !== id || f.status === 'active')
     ? d.chosen.customText ?? d.chosen.label : null;
   return {
     mode: 'new-conversation', project: ledger.project.name, scopeId: d.scopeId, revision: ledger.revision,
     decisionId: d.id, question: d.question, choice, awaitingReview: d.status !== 'committed',
+    ...(coverage && { coverage }),
     paths: d.paths, output: artifact?.status === 'recorded' ? 'verified' :
       artifact?.status ?? (hasOutputs(d) ? 'missing' : 'none'),
     facts: ledger.facts.filter(f => relevant.has(f.sourceDecision) && f.status === 'active')

@@ -3,6 +3,7 @@
 // confirm initial render, safe scripted text, live refresh, the recent
 // timeline, preview/health actions and a controlled revert.
 import { spawn } from 'node:child_process';
+import { closeTestPage } from './close-test-page.js';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -189,6 +190,14 @@ try {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent.startsWith('确认 a ·'));
     if (!button) return false;
     button.click();
+    const field = document.getElementById('decision-phrase');
+    const submit = document.getElementById('decision-submit');
+    field.value = 'decide d-0001 b';
+    field.dispatchEvent(new Event('input'));
+    if (!submit.disabled) return false;
+    field.value = 'decide d-0001 a';
+    field.dispatchEvent(new Event('input'));
+    submit.click();
     return true;
   })()`);
   let decisionLedger = null;
@@ -498,8 +507,7 @@ try {
   const ok = Object.values(checks).every(Boolean);
   process.stdout.write(`${JSON.stringify({ ok, checks, title: initial.title, summary: initial.summary }, null, 2)}\n`);
   if (!ok) process.exitCode = 1;
-  // Chromium may exit before replying to its own close command.
-  await Promise.race([send('Browser.close').catch(() => {}), delay(1500)]);
+  await closeTestPage(socket, devtoolsPort, target.id);
   await panel.close();
   panel = null;
 } catch (error) {
@@ -511,7 +519,7 @@ try {
   try {
     socket?.close();
   } catch {
-    // The DevTools socket may already be closed by Browser.close.
+    // The DevTools socket may already be closed.
   }
   if (chrome && chrome.exitCode === null) chrome.kill();
   if (panel) await panel.close().catch(() => {});

@@ -6,13 +6,14 @@ import { parentsOf, resumeContext } from '../../core/graph.js';
 import { compileLedgerContext } from '../../core/compile.js';
 import { compareBranch } from '../../core/compare.js';
 import { planDecision } from '../../core/decisions.js';
+import { changeObligation, taskRows } from '../../core/obligations.js';
 import { reviewRevert } from '../../core/rollback.js';
 import { readDshAnchors, previewDshBranch, recordDshCreationAnchor } from './anchors.js';
 import { readDshBranches } from './branches.js';
 import { adoptDshBranch, executeDshBranch, publicConversation, recoveryAction,
   storedWorkbenchSession, validateDshAnchorInHost, validateDshChild } from './branch-action.js';
 import { activeRevert } from '../revert-link.js';
-import { workSummary } from '../../core/work.js';
+import { workSummary, coverageLabel, recordCommand } from '../../core/work.js';
 import { activeGrant } from '../../core/delegations.js';
 import { readLedger } from '../../core/ledger.js';
 import { SAFE_MESSAGES } from '../../core/messages.js';
@@ -80,6 +81,7 @@ function verificationView(artifact, current) {
     status: problem === 'ARTIFACT_DRIFT' && !updated ? 'drift' : failures.length ? 'check-failed' : updated ? 'updated'
       : problem === 'OUTPUT_MISMATCH' ? 'unmatched' : problem ? 'unverified' : verified ? 'verified' : 'unchecked',
     verified, problem, checkCount: checks.length, failures,
+    ...(verified && current.coverage && { coverage: current.coverage, coverageLabel: coverageLabel(current.coverage) }),
     ...(current?.history && { history: current.history }),
     ...(current?.reviewPaths && { reviewPaths: current.reviewPaths }),
     ...((verified || problem === 'OUTPUT_MISMATCH') && current?.locations?.length
@@ -94,9 +96,11 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
   const suggestions = hints.filter(h => h.scopeId === scopeId);
   const decisions = ledger.decisions.filter(d => d.scopeId === scopeId);
   const byOperation = new Map(outputs.map(o => [o.operationId, o]));
+  const missing = new Set(outputs.filter(o => o.status === 'missing' && !o.legacy).map(o => o.decisionId));
   const ids = new Set(decisions.map(d => d.id));
   const facts = ledger.facts.filter(f => ids.has(f.sourceDecision) && f.status === 'active');
   const obligations = ledger.obligations.filter(o => ids.has(o.sourceDecision) && o.status === 'open');
+  const tasks = taskRows(ledger, effectiveScope);
   const parents = parentsOf(ledger);
   const scopesById = new Map(ledger.decisions.map(d => [d.id, d.scopeId]));
   const grant = activeGrant(ledger, effectiveScope);
@@ -153,6 +157,7 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
         routing: decision.routing ? { mode: decision.routing.mode, reason: decision.routing.reason } : null,
         facts: facts.filter(f => f.sourceDecision === decision.id).map(({ entity, key, value }) => ({ entity, key, value })),
         obligations: obligations.filter(o => o.sourceDecision === decision.id).map(({ text, due }) => ({ text, due })),
+        tasks: tasks.filter(o => o.sourceDecision === decision.id),
         anchor: anchor && { sessionId: anchor.sessionId, eventSeq: anchor.eventSeq, tool: anchor.tool,
           kind: anchor.promptHash ? 'prompt' : anchor.artifactId ? 'write' : 'creation' },
         branch: branch ? { id: branch.id, status: branch.status, childSessionId: branch.childSessionId,
@@ -161,7 +166,9 @@ export function buildWorkbenchSnapshot(ledger, { scopeId = 'default', sessionId 
 
         paths: [...(decision.paths ?? [])],
         artifactStatus: artifact?.status ?? null,
-        ...(artifact?.steps && { progress: byOperation.get(artifact.id)?.progress }),
+        ...(missing.has(decision.id) && { outputPending: true }),
+        ...(artifact?.steps && { progress: byOperation.get(artifact.id)?.progress,
+          recordCommand: recordCommand(byOperation.get(artifact.id), ledger.revision) }),
         verification: verificationView(artifact, byOperation.get(artifact?.id)),
         point: classifyDecisionPoint(decision),
         handoff: handoffView(ledger, decision),
@@ -236,7 +243,9 @@ async function branchApply(ctx, root, agent, input, id, expectedRevision, signal
 // A user can add an overlooked choice. It intentionally has no recommendation
 // and cannot be auto-approved. The existing state is always available.
 async function capture(root, payload, binding) {
-  const { question, alternative, baseline, quote, paths, evidencePath } = payload;
+  const { question, alternative, baseline, quote, paths, evidencePath, todo, due } = payload;
+  if ((todo != null && typeof todo !== 'string') || (due != null && typeof due !== 'string') ||
+      (due?.trim() && !todo?.trim())) fail('INVALID_INPUT', '请填写待办内容后再设置期限');
   if (!Array.isArray(paths) || typeof baseline !== 'string' || !baseline.trim() || baseline.length > 80 ||
       typeof alternative !== 'string' || !alternative.trim() || alternative.length > 80 ||
       alternative.trim() === baseline.trim() || typeof question !== 'string') fail('INVALID_INPUT', '请输入不同的候选');
@@ -247,6 +256,7 @@ async function capture(root, payload, binding) {
     title: question.slice(0, 60), question, paths, evidence: [evidence],
     options: [
       { id: 'change', label: alternative, action: alternative,
+        obligations: todo?.trim() ? [{ text: todo.trim(), due: due?.trim() || null }] : [],
         changes: [{ entity: 'choice', key: 'review-' + binding.expectedRevision, from: baseline,
           to: alternative, evidenceId: 'basis' }] },
       { id: 'keep', label: baseline, action: baseline, statusQuo: true, noChangeReason: '保留原选择' },
@@ -317,6 +327,12 @@ async function dispatch(ctx, method, payload, signal, { projectForAgent, scopeId
   }
   const decision = ledger.decisions.find(d => d.id === id && d.scopeId === scopeId);
   if (!decision) fail('DECISION_NOT_FOUND', '当前范围里没有该决定');
+  if (method === 'task') {
+    const result = await changeObligation(root, { ...binding, decisionId: id,
+      id: payload.obligationId, action: payload.action, reason: payload.reason }, 'dsh-client');
+    suggestions?.reviewed(agent.session, ledger, result.revision, scopeId);
+    return result;
+  }
   if (method === 'compare') return compareBranch(root, ledger, { id, scopeId, expectedRevision, route: payload.route });
   if (method === 'preview') return branchPreview(ctx, root, agent, id, expectedRevision);
   if (method === 'branch') return branchApply(ctx, root, agent, payload, id, expectedRevision, signal);
@@ -383,8 +399,13 @@ export function registerWorkbench(ctx, options) {
         return { ok: true, value: await dispatch(ctx, method, payload, signal, options) };
       } catch (error) {
         const code = safeCode(error);
+        const ids = code === 'ARTIFACT_DRIFT' && error.details?.reason === 'registered-successor'
+          ? error.details.successorIds : null;
+        const message = Array.isArray(ids) && ids.length && ids.every(id => /^d-[0-9]+$/.test(id))
+          ? '文件与后续登记 ' + ids.join('、') + ' 一致。原改选节点已是历史版本，请在“结果与依据”核对后续决定。'
+          : SAFE_MESSAGES[code] ?? SAFE_MESSAGES.INTERNAL_ERROR;
         return { ok: false, error: {
-          code: 'agent-beat/' + code, message: SAFE_MESSAGES[code] ?? SAFE_MESSAGES.INTERNAL_ERROR, details: {},
+          code: 'agent-beat/' + code, message, details: {},
         } };
       }
     });

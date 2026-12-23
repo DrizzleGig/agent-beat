@@ -2,6 +2,22 @@ import { createInterface } from 'node:readline/promises';
 import { authorizeAuto } from '../core/delegations.js';
 import { fail } from '../core/errors.js';
 import { reviewDecision } from '../core/requests.js';
+import { changeObligation } from '../core/obligations.js';
+
+export async function reviewTask(root, task, input) {
+  const name = { done: '完成', reopen: '重新打开', waive: '免除' };
+  if (!Object.hasOwn(name, input.action) || (input.action === 'waive') !== Boolean(input.reason)) {
+    fail('INVALID_INPUT', '请选择 done、reopen 或 waive。仅 waive 需要 --reason');
+  }
+  if (!process.stdin.isTTY || !process.stderr.isTTY) fail('INTERACTIVE_REQUIRED', '修改待办需要在独立终端确认');
+  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+  try {
+    const message = name[input.action] + ' ' + quote(task.id) + ' · ' + quote(task.text) +
+      (input.reason ? ' · ' + quote(input.reason) : '') + '，输入 yes 确认 > ';
+    if (await rl.question(message) !== 'yes') return { applied: false };
+    return changeObligation(root, { ...input, id: task.id, decisionId: task.sourceDecision }, 'local-terminal');
+  } finally { rl.close(); }
+}
 
 // Quote free text and scalar values. Keep terminal control codes and bidi
 // overrides from changing how a proposed change is displayed.

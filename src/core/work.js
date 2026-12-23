@@ -1,7 +1,25 @@
 // One scope, one validated snapshot. Labels describe the next check. They
 // neither authorize a write nor infer anything about the host's conversation.
 import { OPEN_DECISION_STATUSES } from './schema.js';
-import { sameImage } from './timeline.js';
+import { OPERATION, sameImage } from './timeline.js';
+
+// For local human-facing surfaces only. No user paths, descriptions or
+// unvalidated tokens in shell text. Recording rechecks files under lock.
+export function recordCommand(output, revision) {
+  if (output?.status !== 'prepared' || output.progress?.fileState !== 'awaiting-record' ||
+      !/^d-[0-9]+$/.test(output.decisionId) || !OPERATION.test(output.operationId) ||
+      typeof output.operationId !== 'string' || !Number.isSafeInteger(revision) || revision < 0) return null;
+  return 'agent-beat artifact --id ' + output.decisionId + ' --operation ' + output.operationId +
+    ' --phase record --expected-revision ' + revision;
+}
+
+export function coverageLabel(coverage) {
+  if (!coverage) return '';
+  const { located, selected, needsReview, checks } = coverage;
+  return (needsReview ? '文件已登记，目标待核对' : '文件与依据已核对') +
+    ' · 文本定位 ' + located + '/' + selected +
+    (checks.length ? ' · 已通过 ' + checks.length + ' 项约定检查' : ' · 未设置额外检查');
+}
 
 function outputTask(output) {
   const { progress, status, problem, reviewPaths, failedChecks } = output;
@@ -20,6 +38,7 @@ function outputTask(output) {
   if (status === 'prepared') return task('check-operation', '核对写前快照和实际文件，确认是否待登记');
   if (status === 'missing') return task('prepare-output', '核对目标文件和写前准备');
   if (failedChecks?.length || status === 'check-failed') return task('review-output', '核对未通过的产物检查');
+  if (output.coverage?.needsReview) return task('review-output', '核对未定位的目标变化', output.paths?.[0]);
   // A later continuous registration explains the old file, but does not
   // retroactively verify it. Any unexplained sibling remains actionable.
   if (problem === 'ARTIFACT_DRIFT' && reviewPaths?.length === 0) return null;

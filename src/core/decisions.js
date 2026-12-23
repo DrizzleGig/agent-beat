@@ -134,48 +134,56 @@ export function inputDecisions(ledger, paths, evidence, explicit = []) {
   return [...ids];
 }
 
-export async function planDecision(root, input, { expectedHash } = {}) {
+// This path is also used for an authenticated, read-only creation preview.
+// The commit repeats file capture and grant matching under the project lock.
+export async function prepareDecision(root, ledger, normalized) {
+  getScope(ledger, normalized.scopeId);
+  assertCanPlan(ledger, normalized.scopeId);
+  const paths = await projectPathsForDecision(root, normalized.paths);
+  if (normalized.evidence.some(e => e.kind === 'statement') &&
+      (paths.length || !['content', 'other', 'scope', 'architecture'].includes(normalized.kind))) {
+    fail('INVALID_INPUT', '对话摘录只能用于无文件目标的讨论');
+  }
+  const evidence = await captureEvidence(root, normalized.evidence, normalized.options);
+  const riskHint = paths.reduce((risk, path) => maxRisk(risk, pathRisk(path)), normalized.risk ?? 'low');
+  const policy = evaluatePolicy({ kind: normalized.kind, risk: riskHint });
+  const risk = policy.risk;
+  const now = nowIso();
+  const decision = {
+    id: nextDecisionId(ledger.decisions),
+    scopeId: normalized.scopeId,
+    title: normalized.title,
+    question: normalized.question,
+    kind: normalized.kind,
+    risk,
+    action: policy.action,
+    status: DECISION_STATUS.PROPOSED,
+    options: normalized.options,
+    recommendedOptionId: recommendedOptionId(normalized.options),
+    resolvedBy: null,
+    draft: null,
+    chosen: null,
+    evidence,
+    paths,
+    dependsOn: inputDecisions(ledger, paths, evidence, normalized.dependsOn),
+    requestId: null,
+    actor: { host: 'core', agentId: null, origin: 'proposal' },
+    createdAt: now,
+    askedAt: null,
+    committedAt: null,
+  };
+  const automation = matchGrant(ledger, decision);
+  decision.routing = { mode: getParticipationMode(ledger, decision.scopeId),
+    level: classifyDecisionPoint(decision).level, reason: automation.applied ? 'DELEGATED' : automation.reason };
+  return { decision, automation, policy };
+}
+
+export async function planDecision(root, input, { expectedHash, validatePreview } = {}) {
   const normalized = normalizeDecisionInput(input);
   const mutation = await mutateLedger(root, async (ledger) => {
     if (expectedHash !== undefined && ledger.integrity.ledgerHash !== expectedHash) fail('REQUEST_CHANGED', '项目已变化');
-    getScope(ledger, normalized.scopeId);
-    assertCanPlan(ledger, normalized.scopeId);
-    const paths = await projectPathsForDecision(root, normalized.paths);
-    if (normalized.evidence.some(e => e.kind === 'statement') &&
-        (paths.length || !['content', 'other', 'scope', 'architecture'].includes(normalized.kind))) {
-      fail('INVALID_INPUT', '对话摘录只能用于无文件目标的讨论');
-    }
-    const evidence = await captureEvidence(root, normalized.evidence, normalized.options);
-    const riskHint = paths.reduce((risk, path) => maxRisk(risk, pathRisk(path)), normalized.risk ?? 'low');
-    const policy = evaluatePolicy({ kind: normalized.kind, risk: riskHint });
-    const risk = policy.risk;
-    const now = nowIso();
-    const decision = {
-      id: nextDecisionId(ledger.decisions),
-      scopeId: normalized.scopeId,
-      title: normalized.title,
-      question: normalized.question,
-      kind: normalized.kind,
-      risk,
-      action: policy.action,
-      status: DECISION_STATUS.PROPOSED,
-      options: normalized.options,
-      recommendedOptionId: recommendedOptionId(normalized.options),
-      resolvedBy: null,
-      draft: null,
-      chosen: null,
-      evidence,
-      paths,
-      dependsOn: inputDecisions(ledger, paths, evidence, normalized.dependsOn),
-      requestId: null,
-      actor: { host: 'core', agentId: null, origin: 'proposal' },
-      createdAt: now,
-      askedAt: null,
-      committedAt: null,
-    };
-    const automation = matchGrant(ledger, decision);
-    decision.routing = { mode: getParticipationMode(ledger, decision.scopeId),
-      level: classifyDecisionPoint(decision).level, reason: automation.applied ? 'DELEGATED' : automation.reason };
+    const { decision, automation, policy } = await prepareDecision(root, ledger, normalized);
+    if (validatePreview) validatePreview(decision, automation);
     ledger.decisions.push(decision);
     audit(ledger, 'plan', decision.id, null, decision.actor);
     const request = automation.applied ? commitRecommendation(ledger, decision, automation) : null;
